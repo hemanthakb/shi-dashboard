@@ -364,6 +364,7 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
       <option value="electricity">Electricity</option>
       <option value="capex">Capital Expenditure</option>
       <option value="hourly">Hourly Labour Cost</option>
+      <option value="labbudget">Labour Cost vs Budget (Rated Speed)</option>
       <option value="production">Production Database</option>
       <option value="oee">OEE</option>
       <option value="capacity">Line Capacity Utilisation</option>
@@ -467,7 +468,7 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
   <div class="tcard" id="live-alloc-section" style="display:none;margin-bottom:18px;">
     <div class="thead"><div><div class="ct" style="color:var(--blue)">⚡ Live Labour Allocation by Line</div><div class="cs" id="alloc-table-sub"></div></div></div>
     <div class="tscroll"><table>
-      <thead><tr><th style="text-align:left">Line</th><th>Hours</th><th>% Share</th><th>Est. Labour Cost</th></tr></thead>
+      <thead id="live-alloc-thead"><tr><th style="text-align:left">Line</th><th>Hours</th><th>% Share</th><th>Est. Labour Cost</th></tr></thead>
       <tbody id="live-alloc-tbody"></tbody>
       <tfoot id="live-alloc-total"></tfoot>
     </table></div>
@@ -708,6 +709,51 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
         <tfoot id="hr-tfoot"></tfoot>
       </table>
     </div>
+  </div>
+  </div>
+
+  <!-- ── LABOUR COST vs BUDGET @ RATED SPEED ──────────────────────────────── -->
+  <div data-print-section="labbudget" style="display:contents">
+  <div class="section-title">Labour Cost vs Budget @ Rated Speed <span class="section-tag tag-labour">Last 3 Months + Current Month</span></div>
+  <div class="cc" style="margin-bottom:14px;padding:12px 16px;">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div style="font-size:11px;font-weight:700;color:var(--text3);">Line:</div>
+      <select id="lb-line" style="font-size:11px;padding:4px 8px;border:1px solid var(--border2);border-radius:var(--rs);background:#fff;" onchange="lbLineManual=true;renderLabourBudget()"></select>
+      <div style="font-size:11px;font-weight:700;color:var(--text3);margin-left:8px;">Product detail for:</div>
+      <select id="lb-month" style="font-size:11px;padding:4px 8px;border:1px solid var(--border2);border-radius:var(--rs);background:#fff;" onchange="lbMonthManual=true;renderLabourBudget()"></select>
+      <div style="font-size:10px;color:var(--text3);margin-left:auto;max-width:520px;" id="lb-basis"></div>
+    </div>
+  </div>
+  <div class="stream-grid" id="lb-kpis"></div>
+  <div class="egrid">
+    <div class="cc">
+      <div class="ch"><div><div class="ct">Labour Cost per kg — Actual vs Budget</div><div class="cs" id="lb-chart-sub">Monthly · budget = rated speed × standard crew</div></div></div>
+      <canvas id="lbKgChart" style="max-height:220px;"></canvas>
+    </div>
+    <div class="cc">
+      <div class="ch"><div><div class="ct">Labour Cost — Actual vs Budget (LKR)</div><div class="cs">Budget = cost the actual output should take at rated speed</div></div></div>
+      <canvas id="lbCostChart" style="max-height:220px;"></canvas>
+    </div>
+  </div>
+  <div class="tcard" style="margin-bottom:18px;">
+    <div class="thead"><div><div class="ct">Monthly Comparison — <span id="lb-line-name"></span></div><div class="cs" id="lb-table-sub"></div></div></div>
+    <div class="tscroll"><table class="tcompact">
+      <thead id="lb-thead"></thead>
+      <tbody id="lb-tbody"></tbody>
+    </table></div>
+  </div>
+  <div class="tcard" style="margin-bottom:18px;">
+    <div class="thead"><div><div class="ct">Product Detail vs Rated Speed</div><div class="cs" id="lb-prod-sub"></div></div></div>
+    <div class="tscroll"><table class="tcompact">
+      <thead><tr>
+        <th style="text-align:left">Product</th><th>Actual CS</th><th>Actual kg</th><th>Rated CS/hr</th><th>Std Crew</th>
+        <th>Std Labour Hrs</th><th>ERP Labour Hrs</th><th>Labour Eff.</th>
+        <th>Actual Cost</th><th style="background:var(--amber-lt);color:var(--amber)">Budget Cost</th>
+        <th style="background:var(--blue-lt);color:var(--blue)">Actual LKR/kg</th><th style="background:var(--amber-lt);color:var(--amber)">Budget LKR/kg</th><th>Var/kg</th><th>Var %</th>
+      </tr></thead>
+      <tbody id="lb-prod-tbody"></tbody>
+      <tfoot id="lb-prod-tfoot"></tfoot>
+    </table></div>
   </div>
   </div>
 
@@ -2799,6 +2845,280 @@ function momLine(label, curVal, prevVal){
   return `<div class="kmom">${label}: <b>${fmt(prevVal)}</b> <span class="kmom-badge ${cls}">${arrow} ${sign}${pct.toFixed(1)}%</span></div>`;
 }
 
+// ── LAST 3 MONTHS + CURRENT MONTH — LABOUR BY LINE (Nov 2026) ───────────────
+// Always shows the 3 full calendar months before the "Date To" month plus the
+// current month to date (1st → Date To), whatever Date From is set to, so the
+// comparison window never moves when the range is narrowed. Recomputed from
+// the raw unfiltered ERP + attendance rows exactly like the previous-month
+// KPI reference (computePeriodCostsForKPIs), so costs match the live cards.
+const _isoD = dd => `${dd.getFullYear()}-${String(dd.getMonth()+1).padStart(2,'0')}-${String(dd.getDate()).padStart(2,'0')}`;
+const _MON3 = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function getMonthWindows(toStr, n){
+  const d = toStr ? new Date(toStr+'T00:00:00') : new Date();
+  const out = [];
+  for(let i=n-1;i>=0;i--){
+    const s = new Date(d.getFullYear(), d.getMonth()-i, 1);
+    const e = i===0 ? d : new Date(d.getFullYear(), d.getMonth()-i+1, 0);
+    const isCurrent = i===0;
+    out.push({ from:_isoD(s), to:_isoD(e), isCurrent,
+      label: `${_MON3[s.getMonth()]} ${String(s.getFullYear()).slice(2)}${isCurrent?' (MTD)':''}`,
+      longLabel: `${_MON3[s.getMonth()]} ${s.getFullYear()}${isCurrent?` · MTD to ${String(e.getDate()).padStart(2,'0')}/${String(e.getMonth()+1).padStart(2,'0')}`:''}` });
+  }
+  return out;
+}
+let _monthlyLabCache = { key:'', data:null };
+function getMonthlyLabour(){
+  const toStr = ($('f-to')||{}).value || _isoD(new Date());
+  const key = toStr+'|'+rawLabRows.length+'|'+rawAttendDaily.length+'|'+rawAttendHist.length;
+  if(_monthlyLabCache.key===key) return _monthlyLabCache.data;
+  const wins = getMonthWindows(toStr, 4);
+  wins.forEach(w=>{
+    w.alloc = null;
+    if(rawLabRows.length>0){
+      try{ w.alloc = parseLabourCSV(rawLabRows, w.from, w.to, parseAttendanceOT(rawAttendDaily, rawAttendHist, w.from, w.to)); }
+      catch(e){ console.warn('getMonthlyLabour', w.from, e); }
+    }
+  });
+  _monthlyLabCache = { key, data:wins };
+  return wins;
+}
+
+// ERP line names are descriptive and not always worded like the LM map
+// ("Detergent  Powder Mixing Line", "Dish Wash …"), so compare on letters only.
+const _lnNorm = s => String(s||'').toLowerCase().replace(/[^a-z]/g,'');
+const _erpCodeCache = {};
+function erpLineCode(name){
+  if(name in _erpCodeCache) return _erpCodeCache[name];
+  let code = resolveLineCode(String(name||'').replace(/\s+/g,' ').trim());
+  if(!code){
+    const n = _lnNorm(name);
+    if(n){
+      for(const [c,nm] of Object.entries(LM)){ if(_lnNorm(nm)===n || _lnNorm(c)===n){ code=c; break; } }
+      if(!code) for(const [c,nm] of Object.entries(LM)){ const m=_lnNorm(nm); if(m.includes(n)||n.includes(m)){ code=c; break; } }
+    }
+  }
+  _erpCodeCache[name] = code;
+  return code;
+}
+// Same Production Line filter rule as getFilteredLabour()
+function labLineMatchesFilter(line){
+  const lf = getLineFilter();
+  if(lf==='all') return true;
+  const name = (LM[lf]||lf).toLowerCase(), l = String(line).toLowerCase();
+  return l.includes(name) || name.includes(l) || l.includes(lf.toLowerCase()) || erpLineCode(line)===lf;
+}
+
+// One line, one period: actual ERP labour cost vs the labour the actual output
+// should have needed at rated speed (Production DB sources sheet CS/hr) with
+// the standard crew, costed at the standard 8 normal + 3 OT day rate — the
+// same basis as "Standard LKR/CS" in the Hourly Labour Cost section.
+function lbComputeMonth(code, w){
+  const stdRate = EMPLOYMENT_RATES.stdDayHr;
+  const sf = v => { try { return parseFloat(String(v).replace(/,/g,''))||0; } catch(e){ return 0; }};
+  const prods = {};
+  const P = name => (prods[name] = prods[name] || { name, actCS:0, actKg:0, runHrs:0, erpHrs:0, cost:0 });
+  let actCost=0, actHrs=0, erpDays=0;
+  if(w.alloc){
+    erpDays = w.alloc.filesFound||0;
+    Object.entries(w.alloc.lineTotals||{}).forEach(([line,v])=>{
+      if(erpLineCode(line)!==code) return;
+      actCost += v.cost||0; actHrs += v.hours||0;
+    });
+    Object.values(w.alloc.productTotals||{}).forEach(v=>{
+      if(erpLineCode(v.line)!==code || !v.product) return;
+      const p = P(String(v.product).trim()); p.erpHrs += v.hours||0; p.cost += v.cost||0;
+    });
+  }
+  const prodDays = new Set();
+  (prodDataFull||[]).forEach(r=>{
+    if(!r.date || r.date<w.from || r.date>w.to) return;
+    if(String(r['line']||r['production_line']||'').trim()!==code) return;
+    const name = String(r['product_sku']||r['product']||r['product_description']||'').trim();
+    if(!name) return;
+    const p = P(name);
+    p.runHrs += sf(r['run_time_hr']||r['run_time']||r['runtime']||0);
+    if(isFGOutputRow(r)){
+      const cs = sf(r['actual_out_put_cs']||r['actual_cs']||r['actual_output_cs']||0);
+      const kg = sf(r['actual_out_put_kg']||r['actual_kg']||r['actual_output_kg']||0);
+      p.actCS += cs; p.actKg += kg;
+      if(cs>0||kg>0) prodDays.add(r.date);
+    }
+  });
+  let actKg=0, actCS=0, runHrs=0, stdLabHrs=0, budgetCovCost=0, covKg=0, noStdHrs=0, noStd=[];
+  const list = Object.values(prods).map(p=>{
+    const std = PROD_STANDARDS[p.name] || {};
+    p.csPerHr = std.csPerHr||0; p.hc = std.headcount||0;
+    p.hasStd = p.csPerHr>0 && p.hc>0;
+    p.stdLabHrs = p.hasStd ? p.actCS / p.csPerHr * p.hc : 0;
+    p.budgetCost = p.stdLabHrs * stdRate;
+    p.actPerKg = p.actKg>0 && p.cost>0 ? p.cost/p.actKg : 0;
+    p.budPerKg = p.hasStd && p.actKg>0 ? p.budgetCost/p.actKg : 0;
+    p.eff = p.erpHrs>0 && p.stdLabHrs>0 ? p.stdLabHrs/p.erpHrs*100 : 0;
+    actKg += p.actKg; actCS += p.actCS; runHrs += p.runHrs;
+    if(p.hasStd && p.actKg>0){ stdLabHrs += p.stdLabHrs; budgetCovCost += p.budgetCost; covKg += p.actKg; }
+    else if(p.actKg>0){ noStd.push(p.name); noStdHrs += p.erpHrs; }
+    return p;
+  }).filter(p=>p.actKg>0||p.cost>0||p.erpHrs>0);
+  list.sort((a,b)=>(b.cost||b.budgetCost)-(a.cost||a.budgetCost));
+  const budPerKg = covKg>0 ? budgetCovCost/covKg : 0;
+  const actPerKg = actKg>0 && actCost>0 ? actCost/actKg : 0;
+  // Budget for ALL actual kg — products with no rated speed are taken at the
+  // line's average budget LKR/kg so a missing standard doesn't look like a saving.
+  const budgetCost = budPerKg*actKg;
+  return { w, actCost, actHrs, erpDays, actKg, actCS, runHrs, stdLabHrs, budgetCost, budPerKg, actPerKg,
+    covPct: actKg>0 ? covKg/actKg*100 : 0, noStd, prodDays: prodDays.size,
+    // Line hours excluding hours booked to SKUs that have no rated speed
+    // (cleaning/changeover/idle hours on the line stay in — they're real loss).
+    effHrs: Math.max(0, actHrs-noStdHrs),
+    eff: (actHrs-noStdHrs)>0 && stdLabHrs>0 ? stdLabHrs/(actHrs-noStdHrs)*100 : 0,
+    kgPerLabHr: actHrs>0 ? actKg/actHrs : 0, budKgPerLabHr: stdLabHrs>0 ? covKg/stdLabHrs : 0,
+    variance: actCost - budgetCost, varPct: budgetCost>0 ? (actCost-budgetCost)/budgetCost*100 : 0,
+    products: list };
+}
+
+let lbLineManual = false, lbMonthManual = false;
+function renderLabourBudget(){
+  const lineSel = $('lb-line'), monSel = $('lb-month');
+  if(!lineSel) return;
+  if(lineSel.options.length===0){
+    Object.entries(LM).filter(([c])=>!BATCH_LINE_CODES.has(c)).forEach(([c,n])=>{
+      const o=document.createElement('option'); o.value=c; o.textContent=`${c} — ${n}`; lineSel.appendChild(o);
+    });
+    lineSel.value = 'DFL'; // HOM focus line
+  }
+  // Follow the global Production Line filter (if it's a volume line) unless
+  // this section's own dropdown was changed since the global filter last moved.
+  const g = getLineFilter();
+  if(renderLabourBudget._lastG !== g){ lbLineManual = false; renderLabourBudget._lastG = g; }
+  if(!lbLineManual) lineSel.value = (g!=='all' && !BATCH_LINE_CODES.has(g) && LM[g]) ? g : 'DFL';
+  const code = lineSel.value;
+
+  const wins = getMonthlyLabour();
+  const months = wins.map(w=>lbComputeMonth(code, w));
+  const cur = months[months.length-1];
+
+  // Month selector for the product table
+  const sig = wins.map(w=>w.from).join('|');
+  if(monSel.dataset.sig !== sig){
+    monSel.innerHTML = wins.map((w,i)=>`<option value="${i}">${w.longLabel}</option>`).join('');
+    monSel.dataset.sig = sig; lbMonthManual = false;
+  }
+  if(!lbMonthManual) monSel.value = String(wins.length-1);
+  const pm = months[parseInt(monSel.value)||0] || cur;
+
+  $('lb-line-name').textContent = `${code} · ${LM[code]||code}`;
+  $('lb-basis').textContent = `Budget = actual CS ÷ rated CS/hr × standard crew × LKR ${EMPLOYMENT_RATES.stdDayHr.toFixed(2)}/hr (std 8 normal + 3 OT day). Actual = ERP allocation cost (HR tracker actual from ${OT_ATTENDANCE_CUTOVER}). kg = FG output, Production DB.`;
+  $('lb-table-sub').textContent = `${wins[0].from} to ${wins[wins.length-1].to} · Products with no rated speed are budgeted at the line's average budget LKR/kg`;
+
+  const pctBadge = (v, inverse) => {
+    if(!isFinite(v) || v===0) return '<span class="kmom-badge flat">–</span>';
+    const bad = inverse ? v<0 : v>0;
+    return `<span class="kmom-badge ${Math.abs(v)<0.5?'flat':bad?'up':'dn'}">${v>0?'▲ +':'▼ '}${v.toFixed(1)}%</span>`;
+  };
+  const kg2 = v => v>0 ? 'LKR '+v.toFixed(2) : '–';
+  const prev3 = months.slice(0,3);
+  const p3Kg = prev3.reduce((s,m)=>s+m.actKg,0), p3Cost = prev3.reduce((s,m)=>s+m.actCost,0);
+  const p3PerKg = p3Kg>0 ? p3Cost/p3Kg : 0;
+
+  // KPI cards — current month
+  const kgVar = cur.budPerKg>0 && cur.actPerKg>0 ? (cur.actPerKg-cur.budPerKg)/cur.budPerKg*100 : 0;
+  $('lb-kpis').innerHTML = `
+    <div class="stream-card labour"><div class="klbl">Labour Cost per kg · ${cur.w.label}</div><div class="kval" style="font-size:18px;color:var(--blue)">${kg2(cur.actPerKg)}</div>
+      <div class="ksub">Budget @ rated speed: <b>${kg2(cur.budPerKg)}</b> ${pctBadge(kgVar)}</div>
+      <div class="kmom">Last 3 months avg: <b>${kg2(p3PerKg)}</b> ${p3PerKg>0&&cur.actPerKg>0?pctBadge((cur.actPerKg-p3PerKg)/p3PerKg*100):''}</div></div>
+    <div class="stream-card" style="border-top-color:var(--red)"><div class="klbl">Labour Cost · ${cur.w.label}</div><div class="kval" style="font-size:18px;color:var(--red)">${fmt(cur.actCost)}</div>
+      <div class="ksub">Budget for actual output: <b>${cur.budgetCost>0?fmt(cur.budgetCost):'–'}</b> ${pctBadge(cur.varPct)}</div>
+      <div class="kmom">Over/(under) budget: <b>${cur.budgetCost>0?(cur.variance>=0?'':'−')+fmt(Math.abs(cur.variance)):'–'}</b></div></div>
+    <div class="stream-card maint"><div class="klbl">Labour Efficiency vs Rated Speed</div><div class="kval" style="font-size:18px;color:var(--amber)">${cur.eff>0?cur.eff.toFixed(1)+'%':'–'}</div>
+      <div class="ksub">Std hrs ${Math.round(cur.stdLabHrs).toLocaleString()} vs ERP hrs ${Math.round(cur.effHrs).toLocaleString()} on the line</div>
+      <div class="kmom">kg per labour hr: <b>${cur.kgPerLabHr>0?cur.kgPerLabHr.toFixed(1):'–'}</b> · budget <b>${cur.budKgPerLabHr>0?cur.budKgPerLabHr.toFixed(1):'–'}</b></div></div>
+    <div class="stream-card perkg"><div class="klbl">FG Output · ${cur.w.label}</div><div class="kval" style="font-size:18px;color:var(--teal)">${Math.round(cur.actKg).toLocaleString()} kg</div>
+      <div class="ksub">${Math.round(cur.actCS).toLocaleString()} CS · ${cur.prodDays} production day(s) · ${cur.erpDays} ERP day(s)</div>
+      <div class="kmom">Rated-speed coverage: <b>${cur.covPct.toFixed(0)}% of kg</b>${cur.noStd.length?` <span class="kmom-badge up" title="${cur.noStd.join(', ').replace(/"/g,'')}">${cur.noStd.length} SKU no rated speed</span>`:''}</div></div>`;
+
+  // Monthly comparison table (metrics × months)
+  $('lb-thead').innerHTML = `<tr><th style="text-align:left">Metric</th>${months.map(m=>`<th${m.w.isCurrent?' style="background:var(--blue-lt);color:var(--blue)"':''}>${m.w.label}</th>`).join('')}<th>3-mo Avg</th><th>Current vs 3-mo</th></tr>`;
+  const avg = f => { const v = prev3.map(f).filter(x=>isFinite(x) && x!==0); return v.length? v.reduce((a,b)=>a+b,0)/v.length : NaN; };
+  const rows = [
+    ['Actual labour cost', m=>m.actCost, v=>v>0?fmtF(v):'–', false, true],
+    ['Budget labour cost @ rated speed', m=>m.budgetCost, v=>v>0?fmtF(v):'–', false, true],
+    ['Variance vs budget (LKR)', m=>m.budgetCost>0?m.variance:NaN, v=>isFinite(v)?`<span style="color:${v>0?'var(--red)':'var(--green)'};font-weight:700">${v>0?'+':''}${fmtF(v)}</span>`:'–', false, false],
+    ['Variance vs budget (%)', m=>m.budgetCost>0?m.varPct:NaN, v=>isFinite(v)?`<span style="color:${v>0?'var(--red)':'var(--green)'};font-weight:700">${v>0?'+':''}${v.toFixed(1)}%</span>`:'–', false, false],
+    ['Actual LKR / kg', m=>m.actPerKg, kg2, true, true],
+    ['Budget LKR / kg', m=>m.budPerKg, kg2, true, false],
+    ['Actual LKR / CS', m=>m.actCS>0?m.actCost/m.actCS:0, kg2, true, true],
+    ['Budget LKR / CS', m=>m.actCS>0?m.budgetCost/m.actCS:0, kg2, true, false],
+    ['FG output (kg)', m=>m.actKg, v=>v>0?Math.round(v).toLocaleString():'–', false, true, true],
+    ['FG output (CS)', m=>m.actCS, v=>v>0?Math.round(v).toLocaleString():'–', false, true, true],
+    ['ERP labour hours', m=>m.actHrs, v=>v>0?v.toFixed(1):'–', false, true],
+    ['Std labour hours @ rated speed', m=>m.stdLabHrs, v=>v>0?v.toFixed(1):'–', false, true],
+    ['Labour efficiency (std ÷ actual hrs)', m=>m.eff, v=>v>0?v.toFixed(1)+'%':'–', true, true, true],
+    ['kg per labour hour', m=>m.kgPerLabHr, v=>v>0?v.toFixed(1):'–', true, true, true],
+    ['Machine run time (hrs)', m=>m.runHrs, v=>v>0?v.toFixed(1):'–', false, true],
+    ['Rated-speed coverage (% of kg)', m=>m.actKg>0?m.covPct:0, v=>v>0?v.toFixed(0)+'%':'–', true, false],
+  ];
+  $('lb-tbody').innerHTML = rows.map(([lbl,f,fm,isRate,showCmp,higherBetter])=>{
+    const a = avg(f), c = f(cur);
+    // Compare totals only on a per-kg/rate basis — the current month is
+    // partial, so absolute totals vs a full-month average aren't like-for-like.
+    const cmp = showCmp && isRate && a>0 && c>0 ? pctBadge((c-a)/a*100, higherBetter) : '<span style="color:var(--text3)">–</span>';
+    return `<tr><td style="text-align:left;font-weight:600">${lbl}</td>${months.map(m=>`<td style="text-align:right${m.w.isCurrent?';background:var(--blue-lt)':''}">${fm(f(m))}</td>`).join('')}<td style="text-align:right;color:var(--text2)">${isFinite(a)?fm(a):'–'}</td><td style="text-align:right">${cmp}</td></tr>`;
+  }).join('');
+
+  // Charts
+  const labels = months.map(m=>m.w.label);
+  if(charts.lbKg) charts.lbKg.destroy();
+  charts.lbKg = new Chart($('lbKgChart').getContext('2d'), { type:'bar',
+    data:{ labels, datasets:[
+      { label:'Actual LKR/kg', data:months.map(m=>+m.actPerKg.toFixed(2)), backgroundColor:months.map(m=>m.budPerKg>0&&m.actPerKg>m.budPerKg?'rgba(192,57,43,.7)':'rgba(26,95,168,.7)'), borderRadius:4, order:1 },
+      { label:'Budget LKR/kg @ rated speed', data:months.map(m=>+m.budPerKg.toFixed(2)), type:'line', borderColor:'#e8a000', borderDash:[6,4], borderWidth:2, pointRadius:4, fill:false, order:0 } ]},
+    options:{ responsive:true, maintainAspectRatio:true,
+      plugins:{ legend:{ labels:{ font:{size:9}, boxWidth:10 } }, tooltip:{ callbacks:{ label:c=>`${c.dataset.label}: LKR ${c.parsed.y.toFixed(2)}` } } },
+      scales:{ x:{ grid:{display:false}, ticks:{font:{size:9}} }, y:{ beginAtZero:true, grid:{color:'#eef0f4'}, ticks:{font:{size:9}, callback:v=>'LKR '+v} } } } });
+  if(charts.lbCost) charts.lbCost.destroy();
+  charts.lbCost = new Chart($('lbCostChart').getContext('2d'), { type:'bar',
+    data:{ labels, datasets:[
+      { label:'Actual labour cost', data:months.map(m=>Math.round(m.actCost)), backgroundColor:'rgba(26,95,168,.7)', borderRadius:4 },
+      { label:'Budget @ rated speed', data:months.map(m=>Math.round(m.budgetCost)), backgroundColor:'rgba(232,160,0,.55)', borderRadius:4 } ]},
+    options:{ responsive:true, maintainAspectRatio:true,
+      plugins:{ legend:{ labels:{ font:{size:9}, boxWidth:10 } }, tooltip:{ callbacks:{ label:c=>`${c.dataset.label}: ${fmtF(c.parsed.y)}` } } },
+      scales:{ x:{ grid:{display:false}, ticks:{font:{size:9}} }, y:{ beginAtZero:true, grid:{color:'#eef0f4'}, ticks:{font:{size:9}, callback:v=>fmt(v)} } } } });
+  $('lb-chart-sub').textContent = `${code} · red bar = above budget · current month is month-to-date`;
+
+  // Product table — selected month
+  const pl = pm.products;
+  $('lb-prod-sub').textContent = `${pm.w.longLabel} · ${pl.length} product(s) · ERP cost by product; output from Production DB`;
+  const vk = p => p.actPerKg>0 && p.budPerKg>0 ? p.actPerKg-p.budPerKg : NaN;
+  $('lb-prod-tbody').innerHTML = pl.length ? pl.map(p=>{
+    const v = vk(p), vp = isFinite(v) ? v/p.budPerKg*100 : NaN, col = isFinite(v) ? (v>0?'var(--red)':'var(--green)') : 'var(--text3)';
+    return `<tr>
+      <td style="text-align:left;font-size:11px" class="tname" title="${p.name.replace(/"/g,'')}">${p.name}${p.hasStd?'':' <span class="badge warn">no rated speed</span>'}</td>
+      <td style="text-align:right">${p.actCS>0?Math.round(p.actCS).toLocaleString():'–'}</td>
+      <td style="text-align:right">${p.actKg>0?Math.round(p.actKg).toLocaleString():'–'}</td>
+      <td style="text-align:right">${p.csPerHr||'–'}</td>
+      <td style="text-align:right">${p.hc||'–'}</td>
+      <td style="text-align:right">${p.stdLabHrs>0?p.stdLabHrs.toFixed(1):'–'}</td>
+      <td style="text-align:right">${p.erpHrs>0?p.erpHrs.toFixed(1):'–'}</td>
+      <td style="text-align:right;font-weight:600;color:${p.eff>0?(p.eff<85?'var(--red)':p.eff>=100?'var(--green)':'var(--amber)'):'var(--text3)'}">${p.eff>0?p.eff.toFixed(0)+'%':'–'}</td>
+      <td style="text-align:right;font-weight:600">${p.cost>0?fmtF(p.cost):'–'}</td>
+      <td style="text-align:right;background:var(--amber-lt);color:var(--amber)">${p.budgetCost>0?fmtF(p.budgetCost):'–'}</td>
+      <td style="text-align:right;font-weight:700;background:var(--blue-lt);color:var(--blue)">${kg2(p.actPerKg)}</td>
+      <td style="text-align:right;background:var(--amber-lt);color:var(--amber)">${kg2(p.budPerKg)}</td>
+      <td style="text-align:right;font-weight:600;color:${col}">${isFinite(v)?(v>0?'+':'')+v.toFixed(2):'–'}</td>
+      <td style="text-align:right;font-weight:600;color:${col}">${isFinite(vp)?(vp>0?'+':'')+vp.toFixed(1)+'%':'–'}</td></tr>`;
+  }).join('') : `<tr><td colspan="14" style="text-align:center;color:var(--text3);padding:16px">No ERP allocation or Production DB rows for ${code} in ${pm.w.longLabel}</td></tr>`;
+  const T = k => pl.reduce((s,p)=>s+(p[k]||0),0);
+  const tKg=T('actKg'), tCost=T('cost');
+  const pmVar = pm.actPerKg>0&&pm.budPerKg>0 ? pm.actPerKg-pm.budPerKg : NaN;
+  $('lb-prod-tfoot').innerHTML = pl.length ? `<tr style="font-weight:700;background:var(--surface2);border-top:2px solid var(--border2)">
+    <td style="text-align:left">LINE TOTAL</td><td style="text-align:right">${Math.round(T('actCS')).toLocaleString()}</td><td style="text-align:right">${Math.round(tKg).toLocaleString()}</td>
+    <td></td><td></td><td style="text-align:right">${pm.stdLabHrs.toFixed(1)}</td><td style="text-align:right">${pm.actHrs.toFixed(1)}</td>
+    <td style="text-align:right">${pm.eff>0?pm.eff.toFixed(0)+'%':'–'}</td><td style="text-align:right">${fmtF(pm.actCost)}</td>
+    <td style="text-align:right">${pm.budgetCost>0?fmtF(pm.budgetCost):'–'}</td><td style="text-align:right">${kg2(pm.actPerKg)}</td><td style="text-align:right">${kg2(pm.budPerKg)}</td>
+    <td style="text-align:right;color:${isFinite(pmVar)?(pmVar>0?'var(--red)':'var(--green)'):''}">${isFinite(pmVar)?(pmVar>0?'+':'')+pmVar.toFixed(2):'–'}</td>
+    <td style="text-align:right">${pm.budgetCost>0?(pm.varPct>0?'+':'')+pm.varPct.toFixed(1)+'%':'–'}</td></tr>` : '';
+}
+
 // ── FG OUTPUT QTY (Packing/Finishing lines only) ────────────────────────────
 // Per HOM (Aug 2026): all lines recorded in the Production Database's "Manual
 // Line" sheet are direct Finished-Goods output — that sheet only ever
@@ -3341,8 +3661,29 @@ function renderLabour(c){
     const tC=fltLab.totalCost||Math.round(tH*R.stdDayHr);
     const dl=fltLab.filesFound===1?'1 day':`${fltLab.filesFound} days`;
     const subEl2=$('alloc-table-sub');if(subEl2)subEl2.textContent=`${from} to ${to} · ${dl} · ${fltLab.employees} employees · ${tH.toFixed(2)} hrs`;
-    $('live-alloc-tbody').innerHTML=lines2.map(line=>{const h=getH(lt2[line]),cost=Math.round(typeof lt2[line]==='object'&&lt2[line].cost!=null?lt2[line].cost:h*R.stdDayHr),p=tH>0?(h/tH*100).toFixed(1):0;return`<tr><td style="text-align:left;font-weight:600;color:var(--blue)">${line}</td><td style="text-align:right;font-weight:700">${h.toFixed(2)}</td><td style="text-align:right">${p}%</td><td style="text-align:right;font-weight:700;color:var(--green)">${fmtF(cost)}</td></tr>`;}).join('');
-    $('live-alloc-total').innerHTML=`<tr style="font-weight:700;background:var(--surface2);border-top:2px solid var(--border2)"><td style="text-align:left">TOTAL — ${dl}</td><td style="text-align:right">${tH.toFixed(2)}</td><td style="text-align:right">100%</td><td style="text-align:right;color:var(--blue)">${fmtF(tC)}</td></tr>`;
+    // Last 3 full months + current month to date, per line (fixed window
+    // anchored on Date To — see getMonthWindows). "Daily avg" compares cost
+    // per ERP day so a part-month isn't judged against full months.
+    const mw = getMonthlyLabour();
+    const mLine = mw.map(w=>{ const o={}; if(w.alloc) Object.entries(w.alloc.lineTotals||{}).forEach(([l,v])=>{ if(labLineMatchesFilter(l)) o[l]=v; }); return o; });
+    const mDays = mw.map(w=>w.alloc?w.alloc.filesFound||0:0);
+    const allLines = [...new Set([...lines2, ...mLine.flatMap(o=>Object.keys(o))])];
+    allLines.sort((a,b)=>((lt2[b]?getH(lt2[b]):0)-(lt2[a]?getH(lt2[a]):0)) || ((mLine[3][b]||{}).cost||0)-((mLine[3][a]||{}).cost||0));
+    $('live-alloc-thead').innerHTML=`<tr><th style="text-align:left">Line</th><th>Hours</th><th>% Share</th><th>Est. Labour Cost</th>${mw.map((w,k)=>`<th style="${w.isCurrent?'background:var(--blue-lt);color:var(--blue)':'background:var(--surface2)'}" title="${w.from} to ${w.to} · ${mDays[k]} ERP day(s)">${w.label}</th>`).join('')}<th title="Current month cost per ERP day vs average cost per ERP day of the last 3 months">Daily Avg vs 3-mo</th></tr>`;
+    const dailyCmp = (cm, cd, pc, pd) => {
+      if(!(cd>0 && pd>0 && pc>0)) return '<span style="color:var(--text3)">–</span>';
+      const a=cm/cd, b=pc/pd, d=(a-b)/b*100;
+      return `<span class="kmom-badge ${Math.abs(d)<0.5?'flat':d>0?'up':'dn'}" title="${fmtF(a)}/day vs ${fmtF(b)}/day">${d>0?'▲ +':'▼ '}${d.toFixed(1)}%</span>`;
+    };
+    const p3Days = mDays.slice(0,3).reduce((s,x)=>s+x,0);
+    $('live-alloc-tbody').innerHTML=allLines.map(line=>{
+      const v=lt2[line], h=v?getH(v):0, cost=v?Math.round(typeof v==='object'&&v.cost!=null?v.cost:h*R.stdDayHr):0, p=tH>0?(h/tH*100).toFixed(1):0;
+      const mc = mLine.map(o=>(o[line]||{}).cost||0);
+      const p3 = mc.slice(0,3).reduce((s,x)=>s+x,0);
+      return`<tr><td style="text-align:left;font-weight:600;color:var(--blue)">${line}</td><td style="text-align:right;font-weight:700">${v?h.toFixed(2):'–'}</td><td style="text-align:right">${v?p+'%':'–'}</td><td style="text-align:right;font-weight:700;color:var(--green)">${v?fmtF(cost):'–'}</td>${mc.map((c,k)=>`<td style="text-align:right${mw[k].isCurrent?';background:var(--blue-lt);font-weight:700':''}" title="${((mLine[k][line]||{}).hours||0).toFixed(1)} hrs">${c>0?fmtF(c):'–'}</td>`).join('')}<td style="text-align:right">${dailyCmp(mc[3],mDays[3],p3,p3Days)}</td></tr>`;}).join('');
+    const mTot = mLine.map(o=>Object.values(o).reduce((s,v)=>s+(v.cost||0),0));
+    const p3T = mTot.slice(0,3).reduce((s,x)=>s+x,0);
+    $('live-alloc-total').innerHTML=`<tr style="font-weight:700;background:var(--surface2);border-top:2px solid var(--border2)"><td style="text-align:left">TOTAL — ${dl}</td><td style="text-align:right">${tH.toFixed(2)}</td><td style="text-align:right">100%</td><td style="text-align:right;color:var(--blue)">${fmtF(tC)}</td>${mTot.map((c,k)=>`<td style="text-align:right">${c>0?fmtF(c):'–'}</td>`).join('')}<td style="text-align:right">${dailyCmp(mTot[3],mDays[3],p3T,p3Days)}</td></tr>`;
   }else if(sec)sec.style.display='none';
 }
 
@@ -4183,6 +4524,7 @@ function renderAll(){
   renderMix(c);
   renderLabour(c);
   renderHourlyRates();
+  try{ renderLabourBudget(); }catch(e){ console.error('renderLabourBudget', e); }
   renderMaintenance(c);
   renderElectricity(c);
   renderCapex();
