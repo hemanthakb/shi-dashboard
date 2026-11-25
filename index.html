@@ -372,6 +372,7 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
     </select>
     <button class="btn btn-blue no-print" onclick="printSection()">🖨 Print</button>
     <button class="btn no-print" id="export-btn" onclick="exportSection()" title="Download the selected section as an Excel report (tables, summary figures and chart data)">⬇ Export</button>
+    <button class="btn no-print" onclick="openEffReport()" title="Daily Line Efficiency Report from the Production DB — one day or a date range, exported to Excel">📋 Daily Efficiency Report</button>
   </div>
 </div>
 
@@ -639,6 +640,38 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
             <tbody id="oee-modal-rejects-tbody"></tbody>
           </table></div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── DAILY EFFICIENCY REPORT MODAL ───────────────────────────────────── -->
+  <div id="eff-modal" class="no-print" style="display:none;position:fixed;inset:0;background:rgba(26,29,38,.55);z-index:200;align-items:center;justify-content:center;padding:20px;" onclick="if(event.target.id==='eff-modal')closeEffReport()">
+    <div style="background:#fff;border-radius:var(--r);max-width:1150px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.25);">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;background:#fff;z-index:2;">
+        <div><div class="ct" style="font-size:14px;">Daily Line Efficiency Report</div><div class="cs">From the Production DB · Line Efficiency = Actual CS ÷ CS at rated speed for the run time</div></div>
+        <button class="btn" onclick="closeEffReport()" style="font-weight:700;">✕ Close</button>
+      </div>
+      <div style="padding:14px 20px;">
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;">
+          <div class="fg"><span class="flbl">Date From</span><input type="date" id="eff-from" onchange="renderEffReport()"></div>
+          <div class="fg"><span class="flbl">Date To</span><input type="date" id="eff-to" onchange="renderEffReport()"></div>
+          <div class="fg"><span class="flbl">Line</span><select id="eff-line" onchange="renderEffReport()"><option value="all">All Lines</option></select></div>
+          <button class="btn" onclick="effQuick('yday')">Yesterday</button>
+          <button class="btn" onclick="effQuick('today')">Today</button>
+          <button class="btn" onclick="effQuick('week')">This Week</button>
+          <button class="btn btn-gold" id="eff-export-btn" onclick="exportEffReport()" style="margin-left:auto;">⬇ Download Excel</button>
+        </div>
+        <div id="eff-stats" class="maint-type-grid" style="grid-template-columns:repeat(5,1fr);margin-bottom:12px;"></div>
+        <div class="tcard" style="margin-bottom:0;">
+          <div class="tscroll" style="max-height:52vh;"><table class="tcompact">
+            <thead><tr>
+              <th style="text-align:left">Date</th><th style="text-align:left">Shift</th><th style="text-align:left">Line</th><th style="text-align:left">Stage</th><th style="text-align:left">Product</th>
+              <th>Run Time (min)</th><th>Rated CS/hr</th><th>Std Qty (CS)</th><th>Actual Qty (CS)</th><th>Line Eff %</th><th>Downtime (min)</th><th>Rejects (kg)</th><th style="text-align:left">Logged notes</th>
+            </tr></thead>
+            <tbody id="eff-tbody"></tbody>
+          </table></div>
+        </div>
+        <div class="cs" style="margin-top:10px;line-height:1.5;">Planned time, Planned Qty, Planned/Un Planned, Wastage and Remarks are left blank in the Excel file for you to fill in — Plan vs Actual % calculates itself once Planned Qty is entered. Rejects come from the Quality Rejects sheet (QA logs them on discovery date, so they can land a day late).</div>
       </div>
     </div>
   </div>
@@ -2214,6 +2247,20 @@ async function connectAll(){
         actual_labour_hr:  r['actual_labour_hr']||r['total_labor_hr']||vals[10],
         planned_labour_hr: r['planned_labour_hr']||vals[13],
         breakdown_min:     breakdownMin,
+        // Daily Efficiency Report (Nov 2026): numeric CS + downtime detail.
+        // Per-reason minutes sit in the 7 columns starting at the
+        // "Breack Down Type (min)" header (Machine, Quality, Ware House,
+        // Change Over, Production, Labour, Material) — read by position
+        // because the CSV flattens their merged header to blanks.
+        planned_cs_num:    sf(r['planned_out_put_cs']),
+        actual_cs_num:     sf(r['actual_out_put_cs']),
+        bd_remarks:        String(findCol(r,['breack_down_remaks','break_down_remarks','breakdown_remarks','breack_down_remarks'])||'').trim(),
+        bd_types:          (()=>{
+          const ks = Object.keys(r);
+          const bi = ks.findIndex(k => k.startsWith('breack_down_type') || k.startsWith('break_down_type') || k.startsWith('breakdown_type'));
+          if(bi < 0) return [];
+          return EFF_BD_TYPES.map((t,j)=>({type:t, min: sf(r[ks[bi+j]])})).filter(x=>x.min>0);
+        })(),
       };
     }).filter(r => r.date);
     // prodDataFull: same rows, NO date-range filtering — needed for the WIP
@@ -4012,6 +4059,288 @@ function toggleCapexTable(){
   const show=wrap.style.display==='none';
   wrap.style.display=show?'':'none';
   btn.textContent=show?'Hide Asset Detail ▲':'Show Asset Detail ▼';
+}
+
+// ── DAILY LINE EFFICIENCY REPORT (Nov 2026) ─────────────────────────────────
+// Replaces the hand-built supervisor sheet. Everything that exists in the
+// data is filled automatically from the Production DB (all history, so no
+// refetch): line, stage, product, shift, actual run time, actual CS, standard
+// CS at rated speed for that run time ("Planned Out Put CS" in the sheet is
+// always Run Time × rated CS/hr), logged downtime by reason + remarks, idle
+// reason, and rejects (kg) from the Quality Rejects sheet.
+// The morning production plan is NOT in any data source, so Planned time,
+// Planned Qty, Planned/Un Planned, Wastage and Remarks are left as yellow
+// entry cells in the Excel file; Plan vs Actual % is a live formula.
+// Line Efficiency % = Actual CS ÷ Std CS. Day/line totals are run-time
+// weighted (Σ earned hrs ÷ Σ run hrs), never a plain average of percentages.
+const EFF_BD_TYPES = ['Machine','Quality','Ware House','Change Over','Production','Labour','Material'];
+const EFF_STAGE_ORDER = ['filling','counting','cutting','stamping','wrapping','finishing','packing','promotion'];
+const effNorm = s => String(s||'').toLowerCase().replace(/\s+/g,' ').trim();
+
+function openEffReport(){
+  const f=$('eff-from'), t=$('eff-to');
+  if(f && !f.value) f.value = ($('f-from')||{}).value || toInputDate(new Date());
+  if(t && !t.value) t.value = ($('f-to')||{}).value || f.value;
+  const sel=$('eff-line');
+  if(sel){
+    const cur=sel.value;
+    const codes=[...new Set((prodDataFull||[]).map(r=>r.line).filter(Boolean))].sort((a,b)=>lname(a).localeCompare(lname(b)));
+    sel.innerHTML='<option value="all">All Lines</option>'+codes.map(c=>`<option value="${c}">${lname(c)}</option>`).join('');
+    if([...sel.options].some(o=>o.value===cur)) sel.value=cur;
+  }
+  renderEffReport();
+  const m=$('eff-modal'); if(m) m.style.display='flex';
+}
+function closeEffReport(){ const m=$('eff-modal'); if(m) m.style.display='none'; }
+function effQuick(k){
+  const d=new Date(); let from, to;
+  if(k==='yday'){ d.setDate(d.getDate()-1); from=to=toInputDate(d); }
+  else if(k==='today'){ from=to=toInputDate(d); }
+  else { const day=d.getDay(), mon=new Date(d); mon.setDate(d.getDate()-(day===0?6:day-1)); from=toInputDate(mon); to=toInputDate(d); }
+  $('eff-from').value=from; $('eff-to').value=to; renderEffReport();
+}
+
+function buildEffRows(from, to, line){
+  if(from > to){ const x=from; from=to; to=x; }
+  const src = (prodDataFull||[]).filter(r => r.date>=from && r.date<=to && r.line && (line==='all' || r.line===line));
+  // Rejects: Quality Rejects sheet, keyed date|lineCode|sku
+  const rej = {};
+  (qualityRejData||[]).filter(q => q.date>=from && q.date<=to).forEach(q => {
+    const code = resolveLineCode(q.line); if(!code || (line!=='all' && code!==line)) return;
+    const k = q.date+'|'+code+'|'+effNorm(q.product_sku);
+    if(!rej[k]) rej[k] = {kg:0, nos:0, date:q.date, line:code, sku:q.product_sku};
+    rej[k].kg += q.defect_kg||0; rej[k].nos += q.reject_qty_nos||0;
+  });
+  const rows = src.map(r => {
+    const runMin = (r.run_time_hr||0)*60;
+    const rate = PROD_STAGE_RATES[String(r.product_sku||'').toLowerCase()+'|'+String(r.stage||'').toLowerCase()] || PROD_STAGE_RATES[effNorm(r.product_sku)+'|'+effNorm(r.stage)] || (PROD_STANDARDS[r.product_sku]||{}).csPerHr || 0;
+    let std = r.planned_cs_num||0;
+    if(!(std>0) && rate>0 && r.run_time_hr>0) std = r.run_time_hr*rate;
+    const actual = r.actual_cs_num||0;
+    const bdTypes = r.bd_types||[];
+    const downtime = r.breakdown_min || bdTypes.reduce((s,x)=>s+x.min,0);
+    const notes = [];
+    if(r.idle_reason) notes.push('Not run: '+r.idle_reason);
+    if(bdTypes.length) notes.push(bdTypes.map(x=>`${x.type} ${Math.round(x.min)} min`).join(', '));
+    else if(downtime>0) notes.push(`Downtime ${Math.round(downtime)} min`);
+    if(r.bd_remarks) notes.push(r.bd_remarks);
+    return { date:r.date, shift:r.shift||'DAY', line:r.line, lineName:lname(r.line), stage:r.stage, product:r.product_sku,
+             runMin, rate: rate||((runMin>0&&std>0)?std/(runMin/60):0), std, actual, downtime,
+             eff: std>0 ? actual/std : null, rejKg:0, rejNos:0, notes: notes.join(' · ') };
+  }).filter(x => x.runMin>0 || x.actual>0 || x.downtime>0 || x.notes);
+  const stIdx = s => { const i=EFF_STAGE_ORDER.findIndex(p=>effNorm(s).includes(p)); return i<0?99:i; };
+  rows.sort((a,b)=> a.date.localeCompare(b.date) || a.lineName.localeCompare(b.lineName) || a.shift.localeCompare(b.shift)
+                    || a.product.localeCompare(b.product) || stIdx(a.stage)-stIdx(b.stage));
+  // Attach rejects to the last stage row of the matching date/line/product
+  const unmatched = [];
+  Object.entries(rej).forEach(([k,v]) => {
+    const hits = rows.filter(x => x.date+'|'+x.line+'|'+effNorm(x.product) === k);
+    if(hits.length){ const h=hits[hits.length-1]; h.rejKg+=v.kg; h.rejNos+=v.nos; }
+    else if(v.kg>0 || v.nos>0) unmatched.push(v);
+  });
+  return { rows, unmatched, from, to };
+}
+// Run-time weighted efficiency for a set of rows
+function effAgg(rows){
+  const withStd = rows.filter(x=>x.std>0 && x.runMin>0);
+  const runStd = withStd.reduce((s,x)=>s+x.runMin,0);
+  const earned = withStd.reduce((s,x)=>s+x.runMin*(x.actual/x.std),0);
+  return { runMin: rows.reduce((s,x)=>s+x.runMin,0), std: rows.reduce((s,x)=>s+x.std,0), actual: rows.reduce((s,x)=>s+x.actual,0),
+           downtime: rows.reduce((s,x)=>s+x.downtime,0), rejKg: rows.reduce((s,x)=>s+x.rejKg,0),
+           eff: runStd>0 ? earned/runStd : null, n: rows.length };
+}
+
+function renderEffReport(){
+  const from=$('eff-from').value, to=$('eff-to').value || from, line=$('eff-line').value||'all';
+  const tb=$('eff-tbody'), st=$('eff-stats');
+  if(!from){ tb.innerHTML=''; return; }
+  const R = buildEffRows(from, to, line);
+  const a = effAgg(R.rows);
+  const days = new Set(R.rows.map(x=>x.date)).size;
+  const effTxt = v => v==null ? '–' : (v*100).toFixed(0)+'%';
+  const effCol = v => v==null ? 'var(--text3)' : v>=0.9 ? 'var(--teal)' : v>=0.7 ? '#b07800' : 'var(--red)';
+  const card = (l,v,s,c) => `<div class="maint-type-card"><div class="maint-type-label">${l}</div><div class="maint-type-val" style="color:${c||'var(--text)'}">${v}</div><div class="maint-type-sub">${s}</div></div>`;
+  st.innerHTML = card('Days with data', days, `${R.from} to ${R.to}`)
+    + card('Rows', a.n, 'line · product · stage · shift')
+    + card('Line Efficiency', effTxt(a.eff), 'run-time weighted', effCol(a.eff))
+    + card('Run Time', (a.runMin/60).toFixed(1)+' hrs', `Downtime logged ${(a.downtime/60).toFixed(1)} hrs`)
+    + card('Rejects', a.rejKg.toFixed(1)+' kg', R.unmatched.length ? `${R.unmatched.length} entr${R.unmatched.length>1?'ies':'y'} not matched to a row` : 'from Quality Rejects sheet');
+  if(!R.rows.length){
+    tb.innerHTML = `<tr><td colspan="13" style="text-align:center;color:var(--text3);padding:18px">No Production DB rows for ${R.from}${R.to!==R.from?' to '+R.to:''}${line!=='all'?' on '+lname(line):''}. If production was entered today, press ↻ Refresh first.</td></tr>`;
+    return;
+  }
+  const n0 = v => v ? Math.round(v).toLocaleString() : '–';
+  const n1 = v => v ? (Math.round(v*10)/10).toLocaleString() : '–';
+  tb.innerHTML = R.rows.map(x => `<tr>
+    <td style="text-align:left;white-space:nowrap">${x.date}</td><td style="text-align:left">${x.shift}</td>
+    <td style="text-align:left" class="tname" title="${x.lineName}">${x.lineName}</td><td style="text-align:left">${x.stage||''}</td>
+    <td style="text-align:left" class="tname" title="${x.product}">${x.product}</td>
+    <td style="text-align:right">${n0(x.runMin)}</td><td style="text-align:right">${n1(x.rate)}</td><td style="text-align:right">${n1(x.std)}</td>
+    <td style="text-align:right">${n1(x.actual)}</td><td style="text-align:right;font-weight:700;color:${effCol(x.eff)}">${effTxt(x.eff)}</td>
+    <td style="text-align:right">${n0(x.downtime)}</td><td style="text-align:right">${x.rejKg?x.rejKg.toFixed(2):'–'}</td>
+    <td style="text-align:left;max-width:260px;white-space:normal">${x.notes||''}</td></tr>`).join('');
+}
+
+function loadExcelJS(){
+  if(window.ExcelJS) return Promise.resolve();
+  const urls=['https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js','https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js'];
+  const tryLoad = i => new Promise((res,rej)=>{
+    if(i>=urls.length) return rej(new Error('Could not load the Excel library'));
+    const sc=document.createElement('script'); sc.src=urls[i];
+    sc.onload=()=>res(); sc.onerror=()=>{ sc.remove(); tryLoad(i+1).then(res,rej); };
+    document.head.appendChild(sc);
+  });
+  return tryLoad(0);
+}
+function exportEffReport(){
+  const btn=$('eff-export-btn'); const old=btn.textContent;
+  btn.textContent='⏳ Building…'; btn.disabled=true;
+  loadExcelJS().then(buildEffWorkbook).catch(e=>alert('Export failed: '+e.message))
+    .finally(()=>{ btn.textContent=old; btn.disabled=false; });
+}
+async function buildEffWorkbook(){
+  const from=$('eff-from').value, to=$('eff-to').value||from, line=$('eff-line').value||'all';
+  const R = buildEffRows(from, to, line);
+  if(!R.rows.length){ alert('No Production DB rows for the selected dates.'); return; }
+  const wb = new ExcelJS.Workbook(); wb.creator='SHI Manufacturing Dashboard'; wb.created=new Date();
+  const NAVY='FF1F3A5F', ENTRY='FFFFF6D5', GREY='FFF2F4F7';
+  const thin={style:'thin',color:{argb:'FFC9CED6'}};
+  const box={top:thin,left:thin,bottom:thin,right:thin};
+  const lineLbl = line==='all' ? 'All lines' : lname(line);
+  const dt = s => { const [y,m,d]=s.split('-').map(Number); return new Date(Date.UTC(y,m-1,d)); };
+  const longDate = s => dt(s).toLocaleDateString('en-GB',{weekday:'long',day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'});
+  const r2 = v => Math.round(v*100)/100;
+  const L = n => String.fromCharCode(64+n); // column letter (≤ 26 cols)
+
+  // Columns of the day sheets (entry = yellow, filled in after export)
+  const COLS = [
+    {h:'Date', w:11}, {h:'Planned / Un Planned', w:12, entry:true}, {h:'Shift', w:7}, {h:'Line', w:24}, {h:'Stage', w:10},
+    {h:'Product', w:34}, {h:'Planned time (mins)', w:10, entry:true}, {h:'Planned Qty (CS)', w:10, entry:true},
+    {h:'Actual Run time (mins)', w:10}, {h:'Rated CS/hr', w:9}, {h:'Std Qty at rated speed (CS)', w:11}, {h:'Actual Qty (CS)', w:10},
+    {h:'Rejects (kg)', w:9}, {h:'Wastage', w:10, entry:true}, {h:'Downtime (mins)', w:10},
+    {h:'Line Efficiency %', w:10}, {h:'Plan vs Actual %', w:10}, {h:'Logged downtime / notes (Production DB)', w:38},
+    {h:'Remarks / Reasons', w:38, entry:true},
+  ];
+  const NC = COLS.length;
+
+  function headerBlock(ws, title, sub1, sub2){
+    ws.mergeCells(1,1,1,NC); const t=ws.getCell(1,1); t.value=title; t.font={bold:true,size:15,color:{argb:NAVY}};
+    ws.mergeCells(2,1,2,NC); ws.getCell(2,1).value=sub1; ws.getCell(2,1).font={bold:true,size:11};
+    ws.mergeCells(3,1,3,NC); ws.getCell(3,1).value=sub2; ws.getCell(3,1).font={size:9,color:{argb:'FF6B7280'}};
+  }
+  function styleHeaderRow(row, entryFlags){
+    row.height=42;
+    row.eachCell((c,i)=>{ c.font={bold:true,size:9,color:{argb:'FFFFFFFF'}}; c.alignment={wrapText:true,vertical:'middle',horizontal:'center'};
+      c.fill={type:'pattern',pattern:'solid',fgColor:{argb: entryFlags && entryFlags[i-1] ? 'FFB7791F' : NAVY}}; c.border=box; });
+  }
+  function writeRows(ws, rows, startRow){
+    rows.forEach((x,i)=>{
+      const rn=startRow+i, row=ws.getRow(rn);
+      const vals=[dt(x.date), null, x.shift, x.lineName, x.stage||'', x.product, null, null,
+        Math.round(x.runMin), x.rate?r2(x.rate):null, x.std?r2(x.std):null, x.actual, x.rejKg?r2(x.rejKg):null, null,
+        x.downtime?Math.round(x.downtime):null, null, null, x.notes||'', null];
+      vals.forEach((v,j)=>{ if(v!==null) row.getCell(j+1).value=v; });
+      row.getCell(16).value={formula:`IF(K${rn}>0,L${rn}/K${rn},"")`, result: x.std>0 ? x.actual/x.std : ''};
+      row.getCell(17).value={formula:`IF(H${rn}>0,L${rn}/H${rn},"")`, result:''};
+      row.getCell(1).numFmt='dd-mmm-yy';
+      [7,8,9,15].forEach(c=>row.getCell(c).numFmt='#,##0');
+      [10,11,12,13].forEach(c=>row.getCell(c).numFmt='#,##0.0#');
+      [16,17].forEach(c=>row.getCell(c).numFmt='0%');
+      for(let c=1;c<=NC;c++){ const cell=row.getCell(c); cell.border=box; cell.font={size:9.5};
+        cell.alignment={vertical:'top', wrapText: c===18||c===19||c===6||c===4};
+        if(COLS[c-1].entry) cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:ENTRY}}; }
+      row.getCell(16).font={size:9.5,bold:true};
+      row.getCell(2).dataValidation={type:'list',allowBlank:true,formulae:['"Planned,Un Planned"']};
+    });
+  }
+  function totalRow(ws, rn, r1, r2_, a){
+    const row=ws.getRow(rn);
+    row.getCell(1).value='DAY TOTAL'; ws.mergeCells(rn,1,rn,6);
+    const sum = c => ({formula:`SUM(${L(c)}${r1}:${L(c)}${r2_})`});
+    row.getCell(7).value=sum(7); row.getCell(8).value=sum(8);
+    row.getCell(9).value={...sum(9), result:Math.round(a.runMin)};
+    row.getCell(11).value={...sum(11), result:r2(a.std)};
+    row.getCell(12).value={...sum(12), result:a.actual};
+    row.getCell(13).value={...sum(13), result:r2(a.rejKg)};
+    row.getCell(15).value={...sum(15), result:Math.round(a.downtime)};
+    row.getCell(16).value={formula:`IFERROR(SUMPRODUCT((K${r1}:K${r2_}>0)*I${r1}:I${r2_}*L${r1}:L${r2_}/(K${r1}:K${r2_}+(K${r1}:K${r2_}=0)))/SUMIFS(I${r1}:I${r2_},K${r1}:K${r2_},">0"),"")`, result: a.eff==null?'':a.eff};
+    row.getCell(17).value={formula:`IF(SUM(H${r1}:H${r2_})>0,SUMIFS(L${r1}:L${r2_},H${r1}:H${r2_},">0")/SUM(H${r1}:H${r2_}),"")`, result:''};
+    [9,15].forEach(c=>row.getCell(c).numFmt='#,##0'); [7,8].forEach(c=>row.getCell(c).numFmt='#,##0;-#,##0;;@'); [11,12,13].forEach(c=>row.getCell(c).numFmt='#,##0.0#'); [16,17].forEach(c=>row.getCell(c).numFmt='0%');
+    for(let c=1;c<=NC;c++){ const cell=row.getCell(c); cell.font={bold:true,size:10}; cell.border=box; cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:GREY}}; }
+  }
+  const pageSetup = ws => { ws.pageSetup={orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0,margins:{left:0.3,right:0.3,top:0.4,bottom:0.4,header:0.2,footer:0.2}}; };
+
+  const dates = [...new Set(R.rows.map(x=>x.date))].sort();
+  const gen = 'Generated '+nowStr()+' from the Production DB · Yellow columns are for manual entry · Line Efficiency = Actual CS ÷ CS at rated speed for the actual run time';
+
+  // ── Summary sheet ──
+  const sm = wb.addWorksheet('Summary', {views:[{state:'frozen',ySplit:5}]});
+  headerBlock(sm, 'Daily Line Efficiency Report — Summary', `Star Holdings International (Pvt) Ltd · ${R.from===R.to?longDate(R.from):longDate(R.from)+' to '+longDate(R.to)} · ${lineLbl}`, 'Generated '+nowStr()+' · totals are run-time weighted (Σ earned hrs ÷ Σ run hrs)');
+  const SH=['Line','Days run','Rows','Run time (hrs)','Std Qty (CS)','Actual Qty (CS)','Line Efficiency %','Downtime (hrs)','Rejects (kg)'];
+  const shr=sm.getRow(5); SH.forEach((h,i)=>shr.getCell(i+1).value=h); styleHeaderRow(shr);
+  const byLine={}; R.rows.forEach(x=>{ (byLine[x.line]=byLine[x.line]||[]).push(x); });
+  const lineCodes=Object.keys(byLine).sort((a,b)=>lname(a).localeCompare(lname(b)));
+  let rn=6;
+  const putSum=(label,rows,bold)=>{
+    const a=effAgg(rows), row=sm.getRow(rn++);
+    [label, new Set(rows.map(x=>x.date)).size, a.n, r2(a.runMin/60), r2(a.std), r2(a.actual), a.eff==null?null:a.eff, r2(a.downtime/60), r2(a.rejKg)]
+      .forEach((v,i)=>{ const c=row.getCell(i+1); if(v!==null) c.value=v; c.border=box; c.font={size:10,bold:!!bold};
+        c.numFmt = i===6?'0%':(i>=3?'#,##0.0':'0'); if(bold) c.fill={type:'pattern',pattern:'solid',fgColor:{argb:GREY}}; });
+  };
+  lineCodes.forEach(c=>putSum(lname(c), byLine[c]));
+  putSum('ALL LINES', R.rows, true);
+  sm.getColumn(1).width=34; for(let i=2;i<=9;i++) sm.getColumn(i).width=13;
+  if(dates.length>1){
+    rn+=2; sm.getCell(rn,1).value='Line Efficiency % by day'; sm.getCell(rn,1).font={bold:true,size:11,color:{argb:NAVY}}; rn++;
+    const hr=sm.getRow(rn); hr.getCell(1).value='Line'; dates.forEach((d,i)=>{ hr.getCell(i+2).value=dt(d); hr.getCell(i+2).numFmt='dd-mmm'; }); hr.getCell(dates.length+2).value='Period';
+    styleHeaderRow(hr); hr.height=20; rn++;
+    [...lineCodes,'__all'].forEach(c=>{
+      const row=sm.getRow(rn++), rowsL = c==='__all'?R.rows:byLine[c];
+      row.getCell(1).value = c==='__all'?'ALL LINES':lname(c);
+      dates.forEach((d,i)=>{ const e=effAgg(rowsL.filter(x=>x.date===d)).eff; if(e!=null) row.getCell(i+2).value=e; });
+      const pe=effAgg(rowsL).eff; if(pe!=null) row.getCell(dates.length+2).value=pe;
+      for(let i=1;i<=dates.length+2;i++){ const cell=row.getCell(i); cell.border=box; cell.font={size:9.5,bold:c==='__all'||i===dates.length+2}; if(i>1) cell.numFmt='0%'; }
+    });
+    for(let i=2;i<=dates.length+2;i++) if(i>9) sm.getColumn(i).width=8;
+  }
+  pageSetup(sm);
+
+  // ── One sheet per day, in the supervisor report layout ──
+  dates.forEach(d=>{
+    const rows=R.rows.filter(x=>x.date===d);
+    const ws=wb.addWorksheet(d, {views:[{state:'frozen',ySplit:5,xSplit:6}]});
+    headerBlock(ws, 'Daily Line Efficiency Report', `Date: ${longDate(d)} · ${lineLbl}`, gen);
+    const hr=ws.getRow(5); COLS.forEach((c,i)=>hr.getCell(i+1).value=c.h); styleHeaderRow(hr, COLS.map(c=>!!c.entry));
+    COLS.forEach((c,i)=>ws.getColumn(i+1).width=c.w);
+    writeRows(ws, rows, 6);
+    const last=5+rows.length; totalRow(ws, last+1, 6, last, effAgg(rows));
+    let fn=last+3;
+    R.unmatched.filter(u=>u.date===d).forEach(u=>{
+      ws.getCell(fn++,1).value=`Rejects not matched to a production row: ${lname(u.line)} · ${u.sku||'(no SKU)'} · ${r2(u.kg)} kg${u.nos?` · ${u.nos} nos`:''}`;
+    });
+    ws.getCell(fn,1).value='Rejects are from the Quality Rejects sheet (logged on discovery date). Plan vs Actual % fills in once Planned Qty is entered.';
+    ws.getCell(fn,1).font={size:8.5,italic:true,color:{argb:'FF6B7280'}};
+    ws.autoFilter={from:{row:5,column:1},to:{row:last,column:NC}};
+    pageSetup(ws); ws.pageSetup.printTitlesRow='5:5';
+  });
+
+  // ── Flat list for a range (easy to pivot / filter) ──
+  if(dates.length>1){
+    const ws=wb.addWorksheet('All Rows', {views:[{state:'frozen',ySplit:5,xSplit:6}]});
+    headerBlock(ws, 'Daily Line Efficiency Report — All Rows', `${longDate(R.from)} to ${longDate(R.to)} · ${lineLbl}`, gen);
+    const hr=ws.getRow(5); COLS.forEach((c,i)=>hr.getCell(i+1).value=c.h); styleHeaderRow(hr, COLS.map(c=>!!c.entry));
+    COLS.forEach((c,i)=>ws.getColumn(i+1).width=c.w);
+    writeRows(ws, R.rows, 6);
+    ws.autoFilter={from:{row:5,column:1},to:{row:5+R.rows.length,column:NC}};
+    pageSetup(ws);
+  }
+
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  const a = document.createElement('a');
+  const tag = (R.from===R.to?R.from:R.from+'_to_'+R.to) + (line==='all'?'':'_'+line);
+  a.href = URL.createObjectURL(blob); a.download = `SHI_Daily_Efficiency_${tag}.xlsx`;
+  document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
 }
 
 // ── OEE: RESOLVE A LINE NAME (as stored in Quality Rejects sheet) TO ITS CODE ──
