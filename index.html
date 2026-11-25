@@ -372,6 +372,7 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
     </select>
     <button class="btn btn-blue no-print" onclick="printSection()">🖨 Print</button>
     <button class="btn no-print" id="export-btn" onclick="exportSection()" title="Download the selected section as an Excel report (tables, summary figures and chart data)">⬇ Export</button>
+    <button class="btn no-print" onclick="openPlan()" title="Enter, view and print the daily production plan (feeds Planned Qty / Planned Time into the Daily Efficiency Report)">🗓 Production Plan</button>
     <button class="btn no-print" onclick="openEffReport()" title="Daily Line Efficiency Report from the Production DB — one day or a date range, exported to Excel">📋 Daily Efficiency Report</button>
   </div>
 </div>
@@ -644,6 +645,45 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
     </div>
   </div>
 
+  <!-- ── DAILY PRODUCTION PLAN MODAL ─────────────────────────────────────── -->
+  <div id="plan-modal" class="no-print" style="display:none;position:fixed;inset:0;background:rgba(26,29,38,.55);z-index:200;align-items:center;justify-content:center;padding:20px;" onclick="if(event.target.id==='plan-modal')closePlan()">
+    <div style="background:#fff;border-radius:var(--r);max-width:1150px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.25);">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;background:#fff;z-index:2;">
+        <div><div class="ct" style="font-size:14px;">Daily Production Plan</div><div class="cs">Pick the line and SKU, enter Planned Qty — Planned Time fills in from the rated speed (you can overwrite it)</div></div>
+        <button class="btn" onclick="closePlan()" style="font-weight:700;">✕ Close</button>
+      </div>
+      <div style="padding:14px 20px;">
+        <div id="plan-setup" style="display:none;background:var(--gold-lt);border:1px solid #e8d5a0;border-radius:var(--rs);padding:10px 14px;font-size:12px;margin-bottom:12px;line-height:1.5;"></div>
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;">
+          <div class="fg"><span class="flbl">Plan Date</span><input type="date" id="plan-date" onchange="loadPlanDay()"></div>
+          <div class="fg"><span class="flbl">Shift</span><select id="plan-shift" onchange="loadPlanDay()"><option>DAY</option><option>NIGHT</option></select></div>
+          <div class="fg"><span class="flbl">Prepared By</span><input type="text" id="plan-by" placeholder="Planner name" style="border:1px solid var(--border2);border-radius:var(--rs);padding:6px 10px;font-size:12px;width:150px;"></div>
+          <div class="fg" id="plan-pin-wrap" style="display:none"><span class="flbl">Planner PIN</span><input type="password" id="plan-pin" style="border:1px solid var(--border2);border-radius:var(--rs);padding:6px 10px;font-size:12px;width:90px;"></div>
+          <div class="fg"><span class="flbl">Copy from</span><div style="display:flex;gap:6px;"><input type="date" id="plan-copy-date"><button class="btn" onclick="copyPlanFrom()">Copy</button></div></div>
+          <div style="margin-left:auto;display:flex;gap:8px;">
+            <button class="btn" onclick="printPlan()">🖨 View / Print</button>
+            <button class="btn btn-gold" id="plan-save-btn" onclick="savePlan()">💾 Save Plan</button>
+          </div>
+        </div>
+        <div id="plan-status" class="cs" style="margin-bottom:8px;min-height:14px;"></div>
+        <div class="tcard" style="margin-bottom:10px;">
+          <div class="tscroll" style="max-height:50vh;"><table class="tcompact" id="plan-table">
+            <thead><tr>
+              <th style="width:24px">#</th><th style="text-align:left;width:190px">Line</th><th style="text-align:left">Product SKU</th><th style="text-align:left;width:110px">Stage</th>
+              <th style="width:90px">Planned Qty (CS)</th><th style="width:70px">Rated CS/hr</th><th style="width:90px">Planned Time (min)</th><th style="text-align:left;width:170px">Notes</th><th style="width:30px"></th>
+            </tr></thead>
+            <tbody id="plan-tbody"></tbody>
+            <tfoot id="plan-tfoot"></tfoot>
+          </table></div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button class="btn" onclick="addPlanRow()">＋ Add item</button>
+          <span class="cs" id="plan-load-summary" style="margin-left:auto;"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ── DAILY EFFICIENCY REPORT MODAL ───────────────────────────────────── -->
   <div id="eff-modal" class="no-print" style="display:none;position:fixed;inset:0;background:rgba(26,29,38,.55);z-index:200;align-items:center;justify-content:center;padding:20px;" onclick="if(event.target.id==='eff-modal')closeEffReport()">
     <div style="background:#fff;border-radius:var(--r);max-width:1150px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.25);">
@@ -665,13 +705,13 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
         <div class="tcard" style="margin-bottom:0;">
           <div class="tscroll" style="max-height:52vh;"><table class="tcompact">
             <thead><tr>
-              <th style="text-align:left">Date</th><th style="text-align:left">Shift</th><th style="text-align:left">Line</th><th style="text-align:left">Stage</th><th style="text-align:left">Product</th>
-              <th>Run Time (min)</th><th>Rated CS/hr</th><th>Std Qty (CS)</th><th>Actual Qty (CS)</th><th>Line Eff %</th><th>Downtime (min)</th><th>Rejects (kg)</th><th style="text-align:left">Logged notes</th>
+              <th style="text-align:left">Date</th><th style="text-align:left">Shift</th><th style="text-align:left">Status</th><th style="text-align:left">Line</th><th style="text-align:left">Stage</th><th style="text-align:left">Product</th>
+              <th>Plan Time (min)</th><th>Plan Qty (CS)</th><th>Run Time (min)</th><th>Std Qty (CS)</th><th>Actual Qty (CS)</th><th>Line Eff %</th><th>Plan vs Actual %</th><th>Downtime (min)</th><th>Rejects (kg)</th><th style="text-align:left">Notes</th>
             </tr></thead>
             <tbody id="eff-tbody"></tbody>
           </table></div>
         </div>
-        <div class="cs" style="margin-top:10px;line-height:1.5;">Planned time, Planned Qty, Planned/Un Planned, Wastage and Remarks are left blank in the Excel file for you to fill in — Plan vs Actual % calculates itself once Planned Qty is entered. Rejects come from the Quality Rejects sheet (QA logs them on discovery date, so they can land a day late).</div>
+        <div class="cs" style="margin-top:10px;line-height:1.5;"><span id="eff-plan-note" style="color:#b07800;font-weight:600;"></span> Planned Qty / Planned Time / Planned–Un Planned come from the saved Production Plan: actual runs that match a plan item are "Planned", others "Un Planned"; plan items with no production are shown in red as "Planned — not produced". Wastage and Remarks are left blank in the Excel file for you to fill in. Rejects come from the Quality Rejects sheet (QA logs them on discovery date, so they can land a day late).</div>
       </div>
     </div>
   </div>
@@ -843,6 +883,10 @@ const SD={"avg_blended":256.20,"employee_count":45,"prod_record_count":596,"ot_s
 
 // ── DATA SOURCE URLs (hardcoded — update here if URLs change) ────────────────
 const URLS = {
+  // Daily Production Plan API (Apps Script web app on a separate native Google Sheet,
+  // script: SHI_Daily_Plan_API.gs). Paste the /exec URL here after deploying.
+  // Left blank = Plan screen shows set-up instructions; report works without plan.
+  planApi:   'https://script.google.com/macros/s/AKfycbwOW6hz6lH7MZMul8N_4xz4khPi8Snxos-jRQv-bTj0eYdOFRnryI9I-EPlKfHR7SXM/exec',
   labour:    'https://script.google.com/macros/s/AKfycbzZ0MCT_yPBDbPq-1cx9_wXwVFA1IgI_r9VmeAW6ZCvv8SqoF9zk5JWi2inMiWvqMD1/exec',
   labourCSV: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQGh56VfbKedkJ9-NdIXrtcUNmEFNf9WIzfSzZdo5PlkANovwvsXSQyqwn5q_8KHQ/pub?gid=1577816686&single=true&output=csv',
   eng:       'https://docs.google.com/spreadsheets/d/e/2PACX-1vSLP21wbrS7yF9xeC5MajTcGIn4o_BUPYFkRi0NAxnagAtH7rDxSLRZHMJNpAFlaw/pub?gid=2105150919&single=true&output=csv',
@@ -1544,6 +1588,7 @@ function parseAttendanceOT(dailyRows, histRows, from, to) {
 // Loaded from sources sheet CSV via prodSrc URL — updated automatically
 // Format: { 'Product Name|Stage': { headcount, csPerHr, line, kgPerCS } }
 let PROD_STANDARDS = {};  // populated from sources sheet on connect
+let PROD_SKU_STAGES = {}; // product -> [{stage,csPerHr,line,...}] in sheet order — Production Plan SKU dropdown
 let PROD_STAGE_RATES = {}; // 'product|stage' (lower-case) -> OEM CS/hr, for capacity utilisation
 
 // ── FG OUTPUT ROW RULE (confirmed with HOM, 30 Sep / 1 Oct 2026) ─────────
@@ -1600,6 +1645,8 @@ function buildProdStandards(srcRows) {
     grouped[product].push({ stage, headcount, csPerHr, kgPerCS, line });
     if(csPerHr > 0) PROD_STAGE_RATES[product.toLowerCase()+'|'+stage.toLowerCase()] = csPerHr;
   });
+
+  PROD_SKU_STAGES = grouped;
 
   // Pass 2: combine stages into one standard per product. Total labour cost
   // for the product = sum of every stage's headcount (all stages run at the
@@ -4061,6 +4108,213 @@ function toggleCapexTable(){
   btn.textContent=show?'Hide Asset Detail ▲':'Show Asset Detail ▼';
 }
 
+// ── DAILY PRODUCTION PLAN (Nov 2026) ────────────────────────────────────────
+// Planner enters the day's plan here; it is saved to the "Daily Plan" tab of
+// the Production DB Google Sheet through the Apps Script web app in
+// URLS.planApi (SHI_Daily_Plan_API.gs). SKU, stage, line and rated CS/hr all
+// come from the Production DB sources sheet (PROD_SKU_STAGES), the same list
+// used for standards — so plan rows match Production DB actuals exactly.
+// The Daily Efficiency Report reads the plan back: matched actuals become
+// "Planned", unmatched actuals "Un Planned", plan items with no actual are
+// listed as "Planned — not produced".
+let planRows = [];        // rows being edited: {line, product, stage, qty, rate, mins, minsManual, notes}
+let planMeta = {};        // {by, savedAt} of the loaded plan
+let planCache = {};       // 'from|to' -> rows from the API
+let planPinRequired = false;
+const PLAN_AVAIL_MIN = OEE_SHIFT_MIN - OEE_BREAK_MIN; // 645 min per shift
+const escH = s => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+
+function planSkuStages(product){
+  return (PROD_SKU_STAGES[product]||[]).filter(s=>s.stage);
+}
+function planLineOf(product){
+  const st = planSkuStages(product); return st.length ? (st[st.length-1].line||'') : '';
+}
+function planLines(){
+  const set = new Set(Object.keys(PROD_SKU_STAGES).map(planLineOf).filter(Boolean));
+  return [...set].sort((a,b)=>lname(a).localeCompare(lname(b)));
+}
+function planRateFor(product, stage){
+  return PROD_STAGE_RATES[String(product).toLowerCase()+'|'+String(stage).toLowerCase()] || 0;
+}
+async function planFetch(from, to, force){
+  if(!URLS.planApi) return null;
+  const key = from+'|'+to;
+  if(!force && planCache[key]) return planCache[key];
+  const res = await fetch(`${URLS.planApi}?action=list&from=${from}&to=${to}&t=${Date.now()}`);
+  const j = await res.json();
+  if(!j.ok) throw new Error(j.error||'Plan API error');
+  planPinRequired = !!j.pinRequired;
+  planCache[key] = j.rows||[];
+  return planCache[key];
+}
+
+function openPlan(){
+  const d = $('plan-date');
+  if(!d.value){ const t=new Date(); t.setDate(t.getDate()+1); d.value=toInputDate(t); }
+  try{ $('plan-by').value = $('plan-by').value || localStorage.getItem('shiPlanBy') || ''; }catch(e){}
+  const setup = $('plan-setup');
+  if(!URLS.planApi){
+    setup.style.display='block';
+    setup.innerHTML = '<b>One-time set-up needed:</b> the plan is saved to a "Daily Plan" tab in a Google Sheet. Create a new normal Google Sheet (the Production DB is an .xlsx, which cannot run scripts), add the <b>SHI_Daily_Plan_API.gs</b> script to it (Extensions → Apps Script → Deploy → Web app, access: Anyone) and paste its /exec URL into <code>URLS.planApi</code> in index.html. You can fill in and print a plan now, but it can\'t be saved until then.';
+  } else setup.style.display='none';
+  if(!Object.keys(PROD_SKU_STAGES).length) $('plan-status').textContent = 'SKU list not loaded yet — wait for the dashboard to finish loading, then reopen.';
+  $('plan-modal').style.display='flex';
+  loadPlanDay();
+}
+function closePlan(){ $('plan-modal').style.display='none'; }
+
+async function loadPlanDay(){
+  const date=$('plan-date').value, shift=$('plan-shift').value;
+  planRows=[]; planMeta={};
+  if(URLS.planApi && date){
+    $('plan-status').textContent='Loading saved plan…';
+    try{
+      const rows = (await planFetch(date, date, true)).filter(r=>r.shift===shift);
+      planRows = rows.map(r=>({line:r.line||planLineOf(r.product), product:r.product, stage:r.stage, qty:r.qty||'',
+        rate:r.rate||planRateFor(r.product,r.stage), mins:r.mins||'', minsManual:true, notes:r.notes||''}));
+      if(rows.length){ planMeta={by:rows[0].by, savedAt:rows[0].savedAt}; if(rows[0].by) $('plan-by').value=rows[0].by; }
+      $('plan-status').textContent = rows.length ? `Saved plan loaded · ${rows.length} item(s)${planMeta.savedAt?' · last saved '+new Date(planMeta.savedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):''}${planMeta.by?' by '+planMeta.by:''}` : 'No plan saved for this date/shift yet.';
+    }catch(e){ $('plan-status').textContent='Could not load the saved plan: '+e.message; }
+    $('plan-pin-wrap').style.display = planPinRequired ? '' : 'none';
+  }
+  if(!planRows.length) for(let i=0;i<3;i++) planRows.push(blankPlanRow());
+  renderPlanRows();
+}
+function blankPlanRow(line){ return {line:line||'', product:'', stage:'', qty:'', rate:0, mins:'', minsManual:false, notes:''}; }
+function addPlanRow(){ const last=planRows[planRows.length-1]; planRows.push(blankPlanRow(last?last.line:'')); renderPlanRows(); }
+function delPlanRow(i){ planRows.splice(i,1); if(!planRows.length) planRows.push(blankPlanRow()); renderPlanRows(); }
+
+function renderPlanRows(){
+  const lines = planLines();
+  const allSkus = Object.keys(PROD_SKU_STAGES).sort((a,b)=>a.localeCompare(b));
+  $('plan-tbody').innerHTML = planRows.map((r,i)=>{
+    const skus = r.line ? allSkus.filter(p=>planLineOf(p)===r.line) : allSkus;
+    const skuList = (r.product && !skus.includes(r.product)) ? [r.product, ...skus] : skus;
+    const stages = planSkuStages(r.product);
+    return `<tr>
+      <td style="text-align:center;color:var(--text3)">${i+1}</td>
+      <td><select style="width:100%;font-size:11px;padding:4px" onchange="planSet(${i},'line',this.value)">
+        <option value="">— all lines —</option>${lines.map(c=>`<option value="${escH(c)}"${c===r.line?' selected':''}>${escH(lname(c))}</option>`).join('')}</select></td>
+      <td><select style="width:100%;font-size:11px;padding:4px" onchange="planSet(${i},'product',this.value)">
+        <option value="">— select SKU —</option>${skuList.map(p=>`<option value="${escH(p)}"${p===r.product?' selected':''}>${escH(p)}</option>`).join('')}</select></td>
+      <td><select style="width:100%;font-size:11px;padding:4px" onchange="planSet(${i},'stage',this.value)" ${stages.length?'':'disabled'}>
+        ${stages.map(s=>`<option value="${escH(s.stage)}"${s.stage===r.stage?' selected':''}>${escH(s.stage)}</option>`).join('')}</select></td>
+      <td><input type="number" min="0" step="any" value="${r.qty}" style="width:100%;font-size:11px;padding:4px;text-align:right;border:1px solid var(--border2);border-radius:4px" oninput="planSet(${i},'qty',this.value)"></td>
+      <td style="text-align:right" id="plan-rate-${i}">${r.rate?r.rate:'–'}</td>
+      <td><input type="number" min="0" step="1" id="plan-mins-${i}" value="${r.mins}" style="width:100%;font-size:11px;padding:4px;text-align:right;border:1px solid var(--border2);border-radius:4px" oninput="planSet(${i},'mins',this.value)"></td>
+      <td><input type="text" value="${escH(r.notes)}" style="width:100%;font-size:11px;padding:4px;border:1px solid var(--border2);border-radius:4px" oninput="planSet(${i},'notes',this.value)"></td>
+      <td><button class="btn" style="padding:2px 7px" title="Remove" onclick="delPlanRow(${i})">✕</button></td></tr>`;
+  }).join('');
+  renderPlanTotals();
+}
+function planCalcMins(r){ return (r.rate>0 && +r.qty>0) ? Math.round(+r.qty/r.rate*60) : ''; }
+function planSet(i, field, val){
+  const r = planRows[i]; if(!r) return;
+  if(field==='line'){ r.line=val; if(r.product && val && planLineOf(r.product)!==val){ r.product=''; r.stage=''; r.rate=0; } renderPlanRows(); return; }
+  if(field==='product'){
+    r.product=val; const st=planSkuStages(val);
+    r.stage = st.length ? st[st.length-1].stage : '';  // default = final stage (normally Packing)
+    if(val && !r.line) r.line = planLineOf(val);
+    r.rate = planRateFor(r.product, r.stage); r.minsManual=false; r.mins=planCalcMins(r); renderPlanRows(); return;
+  }
+  if(field==='stage'){ r.stage=val; r.rate=planRateFor(r.product,r.stage); r.minsManual=false; r.mins=planCalcMins(r); renderPlanRows(); return; }
+  if(field==='qty'){ r.qty=val; if(!r.minsManual){ r.mins=planCalcMins(r); const m=$('plan-mins-'+i); if(m) m.value=r.mins; } }
+  if(field==='mins'){ r.mins=val; r.minsManual = val!==''; if(val==='') { r.mins=planCalcMins(r); } }
+  if(field==='notes') r.notes=val;
+  renderPlanTotals();
+}
+function planValidRows(){ return planRows.filter(r=>r.product && +r.qty>0); }
+function renderPlanTotals(){
+  const v = planValidRows();
+  const byLine = {};
+  v.forEach(r=>{ const c=r.line||planLineOf(r.product)||'?'; byLine[c]=(byLine[c]||0)+(+r.mins||0); });
+  const totQty = v.reduce((s,r)=>s+(+r.qty||0),0), totMin = v.reduce((s,r)=>s+(+r.mins||0),0);
+  $('plan-tfoot').innerHTML = `<tr style="font-weight:700;background:var(--surface2)"><td></td><td colspan="3" style="text-align:left">${v.length} item(s) planned</td>
+    <td style="text-align:right">${Math.round(totQty).toLocaleString()}</td><td></td><td style="text-align:right">${Math.round(totMin).toLocaleString()}</td><td colspan="2"></td></tr>`;
+  $('plan-load-summary').innerHTML = Object.entries(byLine).sort((a,b)=>lname(a[0]).localeCompare(lname(b[0]))).map(([c,m])=>{
+    const pctL = m/PLAN_AVAIL_MIN*100;
+    return `<span style="margin-left:10px;white-space:nowrap">${escH(c)}: <b style="color:${pctL>100?'var(--red)':'var(--text)'}">${(m/60).toFixed(1)}h</b> (${pctL.toFixed(0)}% of ${(PLAN_AVAIL_MIN/60).toFixed(2)}h)</span>`;
+  }).join('');
+}
+
+async function copyPlanFrom(){
+  const src=$('plan-copy-date').value, shift=$('plan-shift').value;
+  if(!src){ $('plan-status').textContent='Pick a date to copy from.'; return; }
+  if(!URLS.planApi){ $('plan-status').textContent='Plan saving is not set up yet, so there is nothing to copy.'; return; }
+  try{
+    const rows=(await planFetch(src,src,true)).filter(r=>r.shift===shift);
+    if(!rows.length){ $('plan-status').textContent=`No ${shift} plan saved on ${src}.`; return; }
+    planRows = rows.map(r=>({line:r.line||planLineOf(r.product), product:r.product, stage:r.stage, qty:r.qty||'',
+      rate:planRateFor(r.product,r.stage)||r.rate, mins:r.mins||'', minsManual:true, notes:r.notes||''}));
+    renderPlanRows();
+    $('plan-status').textContent=`Copied ${rows.length} item(s) from ${src} — edit as needed, then Save.`;
+  }catch(e){ $('plan-status').textContent='Copy failed: '+e.message; }
+}
+
+async function savePlan(){
+  const date=$('plan-date').value, shift=$('plan-shift').value, by=$('plan-by').value.trim();
+  if(!date){ $('plan-status').textContent='Pick the plan date first.'; return; }
+  if(!URLS.planApi){ $('plan-status').textContent='Saving is not set up yet — see the note above. You can still View / Print.'; return; }
+  const incomplete = planRows.filter(r=>r.product && !(+r.qty>0)).length;
+  const rows = planValidRows().map(r=>({line:r.line||planLineOf(r.product), lineName:lname(r.line||planLineOf(r.product)),
+    product:r.product, stage:r.stage, qty:+r.qty, rate:r.rate||0, mins:+r.mins||0, notes:r.notes||''}));
+  try{ localStorage.setItem('shiPlanBy', by); }catch(e){}
+  const btn=$('plan-save-btn'), old=btn.textContent; btn.textContent='⏳ Saving…'; btn.disabled=true;
+  try{
+    const res = await fetch(URLS.planApi, {method:'POST', body: JSON.stringify({action:'save', date, shift, by, pin:$('plan-pin').value, rows})});
+    const j = await res.json();
+    if(!j.ok){
+      if(j.error==='PIN'){ planPinRequired=true; $('plan-pin-wrap').style.display=''; throw new Error('Planner PIN is missing or wrong'); }
+      throw new Error(j.error||'Save failed');
+    }
+    planCache = {};
+    planMeta = {by, savedAt:j.savedAt};
+    $('plan-status').innerHTML = `<span style="color:var(--teal);font-weight:700">✓ Saved ${j.saved} item(s) for ${date} ${shift}</span>${incomplete?` · ${incomplete} row(s) without Planned Qty were skipped`:''}`;
+  }catch(e){ $('plan-status').innerHTML = `<span style="color:var(--red);font-weight:700">Not saved: ${escH(e.message)}</span>`; }
+  finally{ btn.textContent=old; btn.disabled=false; }
+}
+
+function printPlan(){
+  const date=$('plan-date').value, shift=$('plan-shift').value, by=$('plan-by').value.trim();
+  const v = planValidRows();
+  if(!v.length){ $('plan-status').textContent='Nothing to print — add at least one item with a Planned Qty.'; return; }
+  const [y,m,d] = date.split('-').map(Number);
+  const longD = new Date(y,m-1,d).toLocaleDateString('en-GB',{weekday:'long',day:'2-digit',month:'long',year:'numeric'});
+  const groups = {};
+  v.forEach(r=>{ const c=r.line||planLineOf(r.product)||'—'; (groups[c]=groups[c]||[]).push(r); });
+  const hm = mins => { mins=Math.round(+mins||0); return `${Math.floor(mins/60)}h ${String(mins%60).padStart(2,'0')}m`; };
+  let n=0, body='';
+  Object.keys(groups).sort((a,b)=>lname(a).localeCompare(lname(b))).forEach(c=>{
+    const rs=groups[c], lm=rs.reduce((s,r)=>s+(+r.mins||0),0);
+    rs.forEach((r,i)=>{ n++; body+=`<tr>${i===0?`<td rowspan="${rs.length}" class="ln">${escH(lname(c))}</td>`:''}<td class="c">${n}</td><td>${escH(r.product)}</td><td>${escH(r.stage)}</td>
+      <td class="r">${(+r.qty).toLocaleString()}</td><td class="r">${r.rate||'–'}</td><td class="r">${Math.round(+r.mins||0)}</td><td>${escH(r.notes)}</td></tr>`; });
+    body+=`<tr class="sub"><td colspan="4" class="r">${escH(lname(c))} — line load</td><td class="r">${rs.reduce((s,r)=>s+(+r.qty||0),0).toLocaleString()}</td><td></td><td class="r">${hm(lm)}</td><td>${(lm/PLAN_AVAIL_MIN*100).toFixed(0)}% of ${hm(PLAN_AVAIL_MIN)} available${lm>PLAN_AVAIL_MIN?' — <b>over capacity</b>':''}</td></tr>`;
+  });
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Production Plan ${date} ${shift}</title><style>
+    @page{size:A4 landscape;margin:12mm}
+    body{font-family:Arial,Helvetica,sans-serif;color:#1a1d26;margin:0;padding:18px;font-size:11px}
+    h1{font-size:18px;margin:0;color:#1f3a5f} .co{font-size:12px;font-weight:700;margin:2px 0 10px}
+    .meta{display:flex;gap:28px;font-size:12px;margin-bottom:12px} .meta b{color:#1f3a5f}
+    table{width:100%;border-collapse:collapse} th{background:#1f3a5f;color:#fff;font-size:10px;padding:6px 5px;text-align:left}
+    td{border:1px solid #c9ced6;padding:5px;vertical-align:top} .r{text-align:right} .c{text-align:center;color:#6b7280}
+    .ln{font-weight:700;background:#f2f4f7} tr.sub td{background:#f7f8fa;font-weight:700;font-size:10px}
+    .sig{display:flex;gap:40px;margin-top:40px} .sig div{flex:1;border-top:1px solid #1a1d26;padding-top:4px;font-size:11px}
+    .bar{margin-bottom:12px} .bar button{padding:6px 14px;font-size:12px;cursor:pointer}
+    @media print{.bar{display:none} body{padding:0}}
+  </style></head><body>
+    <div class="bar"><button onclick="window.print()">🖨 Print</button></div>
+    <h1>Daily Production Plan</h1><div class="co">Star Holdings International (Pvt) Ltd — Manufacturing</div>
+    <div class="meta"><span>Date: <b>${escH(longD)}</b></span><span>Shift: <b>${escH(shift)}</b></span><span>Prepared by: <b>${escH(by||'—')}</b></span><span>Items: <b>${v.length}</b></span>${planMeta.savedAt?`<span>Saved: <b>${new Date(planMeta.savedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</b></span>`:'<span><b style="color:#c0392b">Draft — not saved</b></span>'}</div>
+    <table><thead><tr><th style="width:150px">Line</th><th style="width:22px">#</th><th>Product SKU</th><th style="width:80px">Stage</th><th style="width:80px" class="r">Planned Qty (CS)</th><th style="width:60px" class="r">Rated CS/hr</th><th style="width:75px" class="r">Planned Time (min)</th><th style="width:200px">Notes</th></tr></thead>
+    <tbody>${body}</tbody></table>
+    <div class="sig"><div>Prepared by (Planner)</div><div>Checked by (Production Manager)</div><div>Approved by (Head of Manufacturing)</div></div>
+  </body></html>`;
+  const w = window.open('', '_blank');
+  if(!w){ $('plan-status').textContent='Your browser blocked the print window — allow pop-ups for this site and try again.'; return; }
+  w.document.open(); w.document.write(html); w.document.close();
+}
+
 // ── DAILY LINE EFFICIENCY REPORT (Nov 2026) ─────────────────────────────────
 // Replaces the hand-built supervisor sheet. Everything that exists in the
 // data is filled automatically from the Production DB (all history, so no
@@ -4100,7 +4354,7 @@ function effQuick(k){
   $('eff-from').value=from; $('eff-to').value=to; renderEffReport();
 }
 
-function buildEffRows(from, to, line){
+function buildEffRows(from, to, line, plan){
   if(from > to){ const x=from; from=to; to=x; }
   const src = (prodDataFull||[]).filter(r => r.date>=from && r.date<=to && r.line && (line==='all' || r.line===line));
   // Rejects: Quality Rejects sheet, keyed date|lineCode|sku
@@ -4138,7 +4392,38 @@ function buildEffRows(from, to, line){
     if(hits.length){ const h=hits[hits.length-1]; h.rejKg+=v.kg; h.rejNos+=v.nos; }
     else if(v.kg>0 || v.nos>0) unmatched.push(v);
   });
-  return { rows, unmatched, from, to };
+  // ── Plan matching ── (plan = array from the Daily Plan API, or null if not set up)
+  rows.forEach(x=>{ x.status=''; x.planQty=0; x.planMin=0; x.head=null; x.group=null; });
+  let planUsed = false;
+  if(Array.isArray(plan)){
+    planUsed = true;
+    rows.forEach(x=>{ x.status='Un Planned'; });
+    const P = plan.filter(p => p.date>=from && p.date<=to && p.product && (line==='all' || (p.line||planLineOf(p.product))===line));
+    const k3 = x => x.date+'|'+effNorm(x.product)+'|'+effNorm(x.stage);
+    const k2 = x => x.date+'|'+effNorm(x.product);
+    P.forEach(p => {
+      const free = rows.filter(x => !x.head && !x.synthetic);
+      let cand = free.filter(x => k3(x)===k3(p) && x.shift===(p.shift||'DAY'));
+      if(!cand.length) cand = free.filter(x => k3(x)===k3(p));
+      if(!cand.length){ const c2 = free.filter(x => k2(x)===k2(p)); if(c2.length){ const ls=c2[c2.length-1].stage; cand=c2.filter(x=>x.stage===ls); } }
+      if(cand.length){
+        const h = cand[0]; h.planQty += p.qty||0; h.planMin += p.mins||0; h.group = cand;
+        cand.forEach(x => { x.head = h; x.status = 'Planned'; });
+        if(p.notes) h.notes = ['Plan: '+p.notes, h.notes].filter(Boolean).join(' · ');
+      } else {
+        const code = p.line || planLineOf(p.product);
+        const sx = { date:p.date, shift:p.shift||'DAY', line:code, lineName:lname(code), stage:p.stage, product:p.product,
+          runMin:0, rate:p.rate||planRateFor(p.product,p.stage), std:0, actual:0, downtime:0, eff:null, rejKg:0, rejNos:0,
+          notes:['Planned — not produced', p.notes].filter(Boolean).join(' · '), status:'Planned', planQty:p.qty||0, planMin:p.mins||0, synthetic:true };
+        sx.head = sx; sx.group = [sx]; rows.push(sx);
+      }
+    });
+    rows.sort((a,b)=> a.date.localeCompare(b.date) || a.lineName.localeCompare(b.lineName) || a.shift.localeCompare(b.shift)
+                      || a.product.localeCompare(b.product) || stIdx(a.stage)-stIdx(b.stage));
+  }
+  rows.forEach(x=>{ x.planActual = (x.group && x.head===x) ? x.group.reduce((s,m)=>s+m.actual,0) : 0;
+                    x.planPct = (x.head===x && x.planQty>0) ? x.planActual/x.planQty : null; });
+  return { rows, unmatched, from, to, planUsed };
 }
 // Run-time weighted efficiency for a set of rows
 function effAgg(rows){
@@ -4147,38 +4432,61 @@ function effAgg(rows){
   const earned = withStd.reduce((s,x)=>s+x.runMin*(x.actual/x.std),0);
   return { runMin: rows.reduce((s,x)=>s+x.runMin,0), std: rows.reduce((s,x)=>s+x.std,0), actual: rows.reduce((s,x)=>s+x.actual,0),
            downtime: rows.reduce((s,x)=>s+x.downtime,0), rejKg: rows.reduce((s,x)=>s+x.rejKg,0),
-           eff: runStd>0 ? earned/runStd : null, n: rows.length };
+           eff: runStd>0 ? earned/runStd : null, n: rows.length,
+           planQty: rows.reduce((s,x)=>s+(x.head===x?x.planQty:0),0), planActual: rows.reduce((s,x)=>s+(x.head===x?x.planActual:0),0),
+           planItems: rows.filter(x=>x.head===x).length, notProduced: rows.filter(x=>x.synthetic).length,
+           unplanned: rows.filter(x=>x.status==='Un Planned').length,
+           get planPct(){ return this.planQty>0 ? this.planActual/this.planQty : null; } };
 }
 
-function renderEffReport(){
+let effPlanNote = '';
+async function effGetPlan(from, to){
+  effPlanNote = '';
+  if(!URLS.planApi){ effPlanNote = 'Plan not linked yet (Production Plan set-up pending) — Planned columns left for manual entry.'; return null; }
+  try{ return await planFetch(from<=to?from:to, from<=to?to:from); }
+  catch(e){ effPlanNote = 'Could not read the production plan ('+e.message+') — Planned columns left for manual entry.'; return null; }
+}
+let effRenderSeq = 0;
+async function renderEffReport(){
   const from=$('eff-from').value, to=$('eff-to').value || from, line=$('eff-line').value||'all';
   const tb=$('eff-tbody'), st=$('eff-stats');
   if(!from){ tb.innerHTML=''; return; }
-  const R = buildEffRows(from, to, line);
+  const seq = ++effRenderSeq;
+  if(URLS.planApi) tb.innerHTML = '<tr><td colspan="16" style="text-align:center;color:var(--text3);padding:14px">Loading plan…</td></tr>';
+  const plan = await effGetPlan(from, to);
+  if(seq !== effRenderSeq) return; // a newer render started
+  const R = buildEffRows(from, to, line, plan);
   const a = effAgg(R.rows);
   const days = new Set(R.rows.map(x=>x.date)).size;
   const effTxt = v => v==null ? '–' : (v*100).toFixed(0)+'%';
   const effCol = v => v==null ? 'var(--text3)' : v>=0.9 ? 'var(--teal)' : v>=0.7 ? '#b07800' : 'var(--red)';
   const card = (l,v,s,c) => `<div class="maint-type-card"><div class="maint-type-label">${l}</div><div class="maint-type-val" style="color:${c||'var(--text)'}">${v}</div><div class="maint-type-sub">${s}</div></div>`;
+  st.style.gridTemplateColumns = 'repeat(6,1fr)';
   st.innerHTML = card('Days with data', days, `${R.from} to ${R.to}`)
-    + card('Rows', a.n, 'line · product · stage · shift')
     + card('Line Efficiency', effTxt(a.eff), 'run-time weighted', effCol(a.eff))
+    + card('Plan vs Actual', R.planUsed ? effTxt(a.planPct) : '–', R.planUsed ? `${a.planItems} planned item(s) · ${a.notProduced} not produced · ${a.unplanned} un planned row(s)` : 'no plan linked', effCol(a.planPct))
     + card('Run Time', (a.runMin/60).toFixed(1)+' hrs', `Downtime logged ${(a.downtime/60).toFixed(1)} hrs`)
+    + card('Rows', a.n, 'line · product · stage · shift')
     + card('Rejects', a.rejKg.toFixed(1)+' kg', R.unmatched.length ? `${R.unmatched.length} entr${R.unmatched.length>1?'ies':'y'} not matched to a row` : 'from Quality Rejects sheet');
+  const pn = $('eff-plan-note'); if(pn) pn.textContent = effPlanNote;
   if(!R.rows.length){
-    tb.innerHTML = `<tr><td colspan="13" style="text-align:center;color:var(--text3);padding:18px">No Production DB rows for ${R.from}${R.to!==R.from?' to '+R.to:''}${line!=='all'?' on '+lname(line):''}. If production was entered today, press ↻ Refresh first.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="16" style="text-align:center;color:var(--text3);padding:18px">No Production DB rows or plan items for ${R.from}${R.to!==R.from?' to '+R.to:''}${line!=='all'?' on '+lname(line):''}. If production was entered today, press ↻ Refresh first.</td></tr>`;
     return;
   }
   const n0 = v => v ? Math.round(v).toLocaleString() : '–';
   const n1 = v => v ? (Math.round(v*10)/10).toLocaleString() : '–';
-  tb.innerHTML = R.rows.map(x => `<tr>
+  const stCol = s => s==='Planned' ? 'var(--teal)' : s==='Un Planned' ? '#b07800' : 'var(--text3)';
+  tb.innerHTML = R.rows.map(x => `<tr${x.synthetic?' style="background:#fdf2f2"':''}>
     <td style="text-align:left;white-space:nowrap">${x.date}</td><td style="text-align:left">${x.shift}</td>
-    <td style="text-align:left" class="tname" title="${x.lineName}">${x.lineName}</td><td style="text-align:left">${x.stage||''}</td>
-    <td style="text-align:left" class="tname" title="${x.product}">${x.product}</td>
-    <td style="text-align:right">${n0(x.runMin)}</td><td style="text-align:right">${n1(x.rate)}</td><td style="text-align:right">${n1(x.std)}</td>
+    <td style="text-align:left;font-weight:600;color:${stCol(x.status)}">${x.status||'–'}</td>
+    <td style="text-align:left" class="tname" title="${escH(x.lineName)}">${escH(x.lineName)}</td><td style="text-align:left">${escH(x.stage||'')}</td>
+    <td style="text-align:left" class="tname" title="${escH(x.product)}">${escH(x.product)}</td>
+    <td style="text-align:right">${x.head===x&&x.planMin?n0(x.planMin):'–'}</td><td style="text-align:right">${x.head===x&&x.planQty?n1(x.planQty):'–'}</td>
+    <td style="text-align:right">${n0(x.runMin)}</td><td style="text-align:right">${n1(x.std)}</td>
     <td style="text-align:right">${n1(x.actual)}</td><td style="text-align:right;font-weight:700;color:${effCol(x.eff)}">${effTxt(x.eff)}</td>
+    <td style="text-align:right;font-weight:700;color:${effCol(x.planPct)}">${effTxt(x.planPct)}</td>
     <td style="text-align:right">${n0(x.downtime)}</td><td style="text-align:right">${x.rejKg?x.rejKg.toFixed(2):'–'}</td>
-    <td style="text-align:left;max-width:260px;white-space:normal">${x.notes||''}</td></tr>`).join('');
+    <td style="text-align:left;max-width:240px;white-space:normal">${escH(x.notes||'')}</td></tr>`).join('');
 }
 
 function loadExcelJS(){
@@ -4200,8 +4508,8 @@ function exportEffReport(){
 }
 async function buildEffWorkbook(){
   const from=$('eff-from').value, to=$('eff-to').value||from, line=$('eff-line').value||'all';
-  const R = buildEffRows(from, to, line);
-  if(!R.rows.length){ alert('No Production DB rows for the selected dates.'); return; }
+  const R = buildEffRows(from, to, line, await effGetPlan(from, to));
+  if(!R.rows.length){ alert('No Production DB rows or plan items for the selected dates.'); return; }
   const wb = new ExcelJS.Workbook(); wb.creator='SHI Manufacturing Dashboard'; wb.created=new Date();
   const NAVY='FF1F3A5F', ENTRY='FFFFF6D5', GREY='FFF2F4F7';
   const thin={style:'thin',color:{argb:'FFC9CED6'}};
@@ -4234,21 +4542,35 @@ async function buildEffWorkbook(){
       c.fill={type:'pattern',pattern:'solid',fgColor:{argb: entryFlags && entryFlags[i-1] ? 'FFB7791F' : NAVY}}; c.border=box; });
   }
   function writeRows(ws, rows, startRow){
+    const rowNum = new Map(rows.map((x,i)=>[x, startRow+i]));
     rows.forEach((x,i)=>{
       const rn=startRow+i, row=ws.getRow(rn);
-      const vals=[dt(x.date), null, x.shift, x.lineName, x.stage||'', x.product, null, null,
+      const isHead = x.head===x;
+      const vals=[dt(x.date), x.status||null, x.shift, x.lineName, x.stage||'', x.product,
+        isHead && x.planMin ? Math.round(x.planMin) : null, isHead && x.planQty ? r2(x.planQty) : null,
         Math.round(x.runMin), x.rate?r2(x.rate):null, x.std?r2(x.std):null, x.actual, x.rejKg?r2(x.rejKg):null, null,
         x.downtime?Math.round(x.downtime):null, null, null, x.notes||'', null];
       vals.forEach((v,j)=>{ if(v!==null) row.getCell(j+1).value=v; });
       row.getCell(16).value={formula:`IF(K${rn}>0,L${rn}/K${rn},"")`, result: x.std>0 ? x.actual/x.std : ''};
-      row.getCell(17).value={formula:`IF(H${rn}>0,L${rn}/H${rn},"")`, result:''};
+      if(isHead && x.group){
+        // Plan vs Actual = all actual rows matched to this plan item ÷ Planned Qty
+        const refs = x.group.filter(m=>rowNum.has(m)).map(m=>'L'+rowNum.get(m)).join('+') || ('L'+rn);
+        row.getCell(17).value={formula:`IF(H${rn}>0,(${refs})/H${rn},"")`, result: x.planPct==null?'':x.planPct};
+      } else if(x.status==='Planned'){
+        row.getCell(17).value='(see plan row)'; // counted on the first row of this plan item
+      } else {
+        row.getCell(17).value={formula:`IF(H${rn}>0,L${rn}/H${rn},"")`, result:''};
+      }
       row.getCell(1).numFmt='dd-mmm-yy';
       [7,8,9,15].forEach(c=>row.getCell(c).numFmt='#,##0');
       [10,11,12,13].forEach(c=>row.getCell(c).numFmt='#,##0.0#');
       [16,17].forEach(c=>row.getCell(c).numFmt='0%');
       for(let c=1;c<=NC;c++){ const cell=row.getCell(c); cell.border=box; cell.font={size:9.5};
         cell.alignment={vertical:'top', wrapText: c===18||c===19||c===6||c===4};
-        if(COLS[c-1].entry) cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:ENTRY}}; }
+        const fromPlan = (c===2 && x.status) || ((c===7||c===8) && (x.status==='Planned'));
+        if(COLS[c-1].entry && !fromPlan) cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:ENTRY}}; }
+      if(x.synthetic) for(let c=1;c<=NC;c++) if(!COLS[c-1].entry) ws.getRow(rn).getCell(c).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFDECEC'}};
+      if(x.status==='Planned' && !isHead) row.getCell(17).font={size:8,italic:true,color:{argb:'FF9CA3AF'}};
       row.getCell(16).font={size:9.5,bold:true};
       row.getCell(2).dataValidation={type:'list',allowBlank:true,formulae:['"Planned,Un Planned"']};
     });
@@ -4264,32 +4586,36 @@ async function buildEffWorkbook(){
     row.getCell(13).value={...sum(13), result:r2(a.rejKg)};
     row.getCell(15).value={...sum(15), result:Math.round(a.downtime)};
     row.getCell(16).value={formula:`IFERROR(SUMPRODUCT((K${r1}:K${r2_}>0)*I${r1}:I${r2_}*L${r1}:L${r2_}/(K${r1}:K${r2_}+(K${r1}:K${r2_}=0)))/SUMIFS(I${r1}:I${r2_},K${r1}:K${r2_},">0"),"")`, result: a.eff==null?'':a.eff};
-    row.getCell(17).value={formula:`IF(SUM(H${r1}:H${r2_})>0,SUMIFS(L${r1}:L${r2_},H${r1}:H${r2_},">0")/SUM(H${r1}:H${r2_}),"")`, result:''};
+    row.getCell(17).value={formula:`IFERROR(SUMPRODUCT(H${r1}:H${r2_},Q${r1}:Q${r2_})/SUM(H${r1}:H${r2_}),"")`, result: a.planPct==null?'':a.planPct};
     [9,15].forEach(c=>row.getCell(c).numFmt='#,##0'); [7,8].forEach(c=>row.getCell(c).numFmt='#,##0;-#,##0;;@'); [11,12,13].forEach(c=>row.getCell(c).numFmt='#,##0.0#'); [16,17].forEach(c=>row.getCell(c).numFmt='0%');
     for(let c=1;c<=NC;c++){ const cell=row.getCell(c); cell.font={bold:true,size:10}; cell.border=box; cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:GREY}}; }
   }
   const pageSetup = ws => { ws.pageSetup={orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0,margins:{left:0.3,right:0.3,top:0.4,bottom:0.4,header:0.2,footer:0.2}}; };
 
   const dates = [...new Set(R.rows.map(x=>x.date))].sort();
-  const gen = 'Generated '+nowStr()+' from the Production DB · Yellow columns are for manual entry · Line Efficiency = Actual CS ÷ CS at rated speed for the actual run time';
+  const gen = 'Generated '+nowStr()+' from the Production DB'+(R.planUsed?' and the saved Production Plan':'')+' · Yellow cells are for manual entry · Line Efficiency = Actual CS ÷ CS at rated speed for the run time · Plan vs Actual = Actual CS ÷ Planned Qty';
 
   // ── Summary sheet ──
   const sm = wb.addWorksheet('Summary', {views:[{state:'frozen',ySplit:5}]});
   headerBlock(sm, 'Daily Line Efficiency Report — Summary', `Star Holdings International (Pvt) Ltd · ${R.from===R.to?longDate(R.from):longDate(R.from)+' to '+longDate(R.to)} · ${lineLbl}`, 'Generated '+nowStr()+' · totals are run-time weighted (Σ earned hrs ÷ Σ run hrs)');
-  const SH=['Line','Days run','Rows','Run time (hrs)','Std Qty (CS)','Actual Qty (CS)','Line Efficiency %','Downtime (hrs)','Rejects (kg)'];
+  const SH=['Line','Days run','Rows','Run time (hrs)','Std Qty (CS)','Actual Qty (CS)','Line Efficiency %','Downtime (hrs)','Rejects (kg)',
+            'Planned Qty (CS)','Actual on planned items (CS)','Plan vs Actual %','Planned items','Not produced','Un Planned rows'];
   const shr=sm.getRow(5); SH.forEach((h,i)=>shr.getCell(i+1).value=h); styleHeaderRow(shr);
   const byLine={}; R.rows.forEach(x=>{ (byLine[x.line]=byLine[x.line]||[]).push(x); });
   const lineCodes=Object.keys(byLine).sort((a,b)=>lname(a).localeCompare(lname(b)));
   let rn=6;
   const putSum=(label,rows,bold)=>{
     const a=effAgg(rows), row=sm.getRow(rn++);
-    [label, new Set(rows.map(x=>x.date)).size, a.n, r2(a.runMin/60), r2(a.std), r2(a.actual), a.eff==null?null:a.eff, r2(a.downtime/60), r2(a.rejKg)]
+    const pu = R.planUsed;
+    [label, new Set(rows.filter(x=>!x.synthetic).map(x=>x.date)).size, a.n, r2(a.runMin/60), r2(a.std), r2(a.actual), a.eff==null?null:a.eff, r2(a.downtime/60), r2(a.rejKg),
+     pu?r2(a.planQty):null, pu?r2(a.planActual):null, pu&&a.planPct!=null?a.planPct:null, pu?a.planItems:null, pu?a.notProduced:null, pu?a.unplanned:null]
       .forEach((v,i)=>{ const c=row.getCell(i+1); if(v!==null) c.value=v; c.border=box; c.font={size:10,bold:!!bold};
-        c.numFmt = i===6?'0%':(i>=3?'#,##0.0':'0'); if(bold) c.fill={type:'pattern',pattern:'solid',fgColor:{argb:GREY}}; });
+        c.numFmt = (i===6||i===11)?'0%':((i>=3&&i<=10)?'#,##0.0':'0'); if(bold) c.fill={type:'pattern',pattern:'solid',fgColor:{argb:GREY}}; });
   };
   lineCodes.forEach(c=>putSum(lname(c), byLine[c]));
   putSum('ALL LINES', R.rows, true);
-  sm.getColumn(1).width=34; for(let i=2;i<=9;i++) sm.getColumn(i).width=13;
+  sm.getColumn(1).width=34; for(let i=2;i<=15;i++) sm.getColumn(i).width=12;
+  if(!R.planUsed){ rn++; sm.getCell(rn++,1).value = effPlanNote || 'No production plan linked.'; }
   if(dates.length>1){
     rn+=2; sm.getCell(rn,1).value='Line Efficiency % by day'; sm.getCell(rn,1).font={bold:true,size:11,color:{argb:NAVY}}; rn++;
     const hr=sm.getRow(rn); hr.getCell(1).value='Line'; dates.forEach((d,i)=>{ hr.getCell(i+2).value=dt(d); hr.getCell(i+2).numFmt='dd-mmm'; }); hr.getCell(dates.length+2).value='Period';
@@ -4301,7 +4627,7 @@ async function buildEffWorkbook(){
       const pe=effAgg(rowsL).eff; if(pe!=null) row.getCell(dates.length+2).value=pe;
       for(let i=1;i<=dates.length+2;i++){ const cell=row.getCell(i); cell.border=box; cell.font={size:9.5,bold:c==='__all'||i===dates.length+2}; if(i>1) cell.numFmt='0%'; }
     });
-    for(let i=2;i<=dates.length+2;i++) if(i>9) sm.getColumn(i).width=8;
+    for(let i=2;i<=dates.length+2;i++) if(i>15) sm.getColumn(i).width=8;
   }
   pageSetup(sm);
 
