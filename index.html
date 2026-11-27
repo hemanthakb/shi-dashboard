@@ -686,7 +686,7 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
 
   <!-- ── DAILY EFFICIENCY REPORT MODAL ───────────────────────────────────── -->
   <div id="eff-modal" class="no-print" style="display:none;position:fixed;inset:0;background:rgba(26,29,38,.55);z-index:200;align-items:center;justify-content:center;padding:20px;" onclick="if(event.target.id==='eff-modal')closeEffReport()">
-    <div style="background:#fff;border-radius:var(--r);max-width:1150px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.25);">
+    <div style="background:#fff;border-radius:var(--r);max-width:1320px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.25);">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;background:#fff;z-index:2;">
         <div><div class="ct" style="font-size:14px;">Daily Line Efficiency Report</div><div class="cs">From the Production DB · Line Efficiency = Actual CS ÷ CS at rated speed for the run time</div></div>
         <button class="btn" onclick="closeEffReport()" style="font-weight:700;">✕ Close</button>
@@ -699,19 +699,21 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
           <button class="btn" onclick="effQuick('yday')">Yesterday</button>
           <button class="btn" onclick="effQuick('today')">Today</button>
           <button class="btn" onclick="effQuick('week')">This Week</button>
-          <button class="btn btn-gold" id="eff-export-btn" onclick="exportEffReport()" style="margin-left:auto;">⬇ Download Excel</button>
+          <button class="btn" id="eff-save-btn" onclick="saveEffInputs()" style="margin-left:auto;" title="Save the Rejects / Wastage / Remarks typed in the table — they are kept and included in every download">💾 Save entries</button>
+          <button class="btn btn-gold" id="eff-export-btn" onclick="exportEffReport()">⬇ Download Excel</button>
         </div>
+        <div id="eff-input-status" class="cs" style="margin-bottom:8px;min-height:14px;"></div>
         <div id="eff-stats" class="maint-type-grid" style="grid-template-columns:repeat(5,1fr);margin-bottom:12px;"></div>
         <div class="tcard" style="margin-bottom:0;">
           <div class="tscroll" style="max-height:52vh;"><table class="tcompact">
             <thead><tr>
               <th style="text-align:left">Date</th><th style="text-align:left">Shift</th><th style="text-align:left">Status</th><th style="text-align:left">Line</th><th style="text-align:left">Stage</th><th style="text-align:left">Product</th>
-              <th>Plan Time (min)</th><th>Plan Qty (CS)</th><th>Run Time (min)</th><th>Std Qty (CS)</th><th>Actual Qty (CS)</th><th>Line Eff %</th><th>Plan vs Actual %</th><th>Downtime (min)</th><th>Rejects (kg)</th><th style="text-align:left">Notes</th>
+              <th>Plan Time (min)</th><th>Plan Qty (CS)</th><th>Run Time (min)</th><th>Std Qty (CS)</th><th>Actual Qty (CS)</th><th>Line Eff %</th><th>Plan vs Actual %</th><th>Downtime (min)</th><th style="background:#b7791f;color:#fff">Rejects (kg)</th><th style="background:#b7791f;color:#fff;text-align:left">Wastage</th><th style="text-align:left">Logged notes</th><th style="background:#b7791f;color:#fff;text-align:left;min-width:170px">Remarks / Reasons</th>
             </tr></thead>
             <tbody id="eff-tbody"></tbody>
           </table></div>
         </div>
-        <div class="cs" style="margin-top:10px;line-height:1.5;"><span id="eff-plan-note" style="color:#b07800;font-weight:600;"></span> Planned Qty / Planned Time / Planned–Un Planned come from the saved Production Plan: actual runs that match a plan item are "Planned", others "Un Planned"; plan items with no production are shown in red as "Planned — not produced". Wastage and Remarks are left blank in the Excel file for you to fill in. Rejects come from the Quality Rejects sheet (QA logs them on discovery date, so they can land a day late).</div>
+        <div class="cs" style="margin-top:10px;line-height:1.5;"><span id="eff-plan-note" style="color:#b07800;font-weight:600;"></span> Planned Qty / Planned Time / Planned–Un Planned come from the saved Production Plan: actual runs that match a plan item are "Planned", others "Un Planned"; plan items with no production are shown in red as "Planned — not produced". Type Rejects, Wastage and Remarks / Reasons straight into the table (gold columns) and press 💾 Save entries — they are stored and included in every download, so nothing needs re-typing. Rejects show the Quality Rejects sheet figure in grey; typing a number replaces it. Rejects come from the Quality Rejects sheet (QA logs them on discovery date, so they can land a day late).</div>
       </div>
     </div>
   </div>
@@ -733,7 +735,7 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
           <option value="perHr">View: Cost per Hour</option>
           <option value="perKg">View: Cost per kg</option>
         </select>
-        <div style="font-size:10px;color:var(--text3);" title="Actual: each employee-day costed as normal hrs × LKR 380.14 + OT hrs × LKR 243.75 (+ Sun/Poya hrs × LKR 325.00). Standard: headcount × LKR 342.94/hr = 8 normal + 3 OT hrs ÷ 11.">Normal hrs × LKR 380.14 + OT hrs × LKR 243.75 · Std LKR 342.94/hr</div>
+        <div style="font-size:10px;color:var(--text3);" title="Actual: each employee-day costed as normal hrs × LKR 342.13 + OT hrs × LKR 243.75 (+ Sun/Poya hrs × LKR 325.00). Standard: headcount × LKR 315.30/hr = 8 normal + 3 OT hrs ÷ 11.">Normal hrs × LKR 342.13 + OT hrs × LKR 243.75 · Std LKR 315.30/hr</div>
       </div>
     </div>
   </div>
@@ -1692,7 +1694,8 @@ function isSundayOrPoya(dateStr) {
 
 // ── EMPLOYMENT COST RATES (revised Sep 2026, confirmed by Hemantha) ──────────
 // Normal and OT hours are costed SEPARATELY — never blended into one rate.
-//   Normal hour = monthly package excl. OT ÷ 180 normal hrs (45 hrs/wk × 4 wks)
+//   Normal hour = monthly package excl. OT ÷ 200 normal hrs (25 working days × 8 hrs;
+//                 per HOM, 27 Nov 2026 — was ÷ 180 = 45 hrs/wk × 4 wks)
 //   OT hour     = Basic ÷ 200 × 1.5      DOT hour = Basic ÷ 200 × 2.0
 //   Standard day = 8 normal + 3 OT working hrs (+ 1 hr unpaid break)
 // Monthly package (LKR): Basic, Hard Allowance, Production Allowance,
@@ -1702,19 +1705,19 @@ function isSundayOrPoya(dateStr) {
 const EMPLOYMENT_RATES = (() => {
   const role = (basic, hardAllow, prodAllow, epfEtf) => {
     const monthlyExOT = basic + hardAllow + prodAllow + 7800 + 5000 + epfEtf + 6000;
-    return { basic, monthlyExOT, normalHr: monthlyExOT / 180, otHr: basic / 200 * 1.5, dotHr: basic / 200 * 2.0 };
+    return { basic, monthlyExOT, normalHr: monthlyExOT / 200, otHr: basic / 200 * 1.5, dotHr: basic / 200 * 2.0 };
   };
-  const helper   = role(30000, 1000, 10000, 4500); // 64,300/month → 357.22 / 225.00 / 300.00
-  const operator = role(35000, 1000, 12500, 5250); // 72,550/month → 403.06 / 262.50 / 350.00
+  const helper   = role(30000, 1000, 10000, 4500); // 64,300/month → 321.50 / 225.00 / 300.00
+  const operator = role(35000, 1000, 12500, 5250); // 72,550/month → 362.75 / 262.50 / 350.00
   const avg = k => (helper[k] + operator[k]) / 2;
-  const normalHr = avg('normalHr'), otHr = avg('otHr'), dotHr = avg('dotHr'); // 380.14 / 243.75 / 325.00
+  const normalHr = avg('normalHr'), otHr = avg('otHr'), dotHr = avg('dotHr'); // 342.13 / 243.75 / 325.00
   const NORMAL_DAY_HRS = 8, STD_OT_HRS = 3;
   const SATURDAY_NORMAL_HRS = 5; // 8 am–1 pm; OT after 1 pm (5 × 8 + 5 = 45-hr week)
-  const stdDayCost = normalHr * NORMAL_DAY_HRS + otHr * STD_OT_HRS;          // 3,772.36 per person
+  const stdDayCost = normalHr * NORMAL_DAY_HRS + otHr * STD_OT_HRS;          // 3,468.25 per person
   return {
     helper, operator, normalHr, otHr, dotHr,
     NORMAL_DAY_HRS, STD_OT_HRS, SATURDAY_NORMAL_HRS, stdDayCost,
-    // Standard-day cost per working hour (3,772.36 ÷ 11 = 342.94). Used ONLY
+    // Standard-day cost per working hour (3,468.25 ÷ 11 = 315.30). Used ONLY
     // where hours can't be split into normal/OT — product standards and the
     // fallback when Labour Allocation isn't loaded.
     stdDayHr: stdDayCost / (NORMAL_DAY_HRS + STD_OT_HRS),
@@ -4423,6 +4426,10 @@ function buildEffRows(from, to, line, plan){
   }
   rows.forEach(x=>{ x.planActual = (x.group && x.head===x) ? x.group.reduce((s,m)=>s+m.actual,0) : 0;
                     x.planPct = (x.head===x && x.planQty>0) ? x.planActual/x.planQty : null; });
+  // Stable key per report line for saved Rejects/Wastage/Remarks (#n separates
+  // two runs of the same product+stage on the same shift).
+  const seen = {};
+  rows.forEach(x=>{ const b=[x.date,x.shift,x.line,effNorm(x.product),effNorm(x.stage)].join('|'); seen[b]=(seen[b]||0)+1; x.key=b+'#'+seen[b]; x.qaRejKg=x.rejKg; });
   return { rows, unmatched, from, to, planUsed };
 }
 // Run-time weighted efficiency for a set of rows
@@ -4446,16 +4453,76 @@ async function effGetPlan(from, to){
   try{ return await planFetch(from<=to?from:to, from<=to?to:from); }
   catch(e){ effPlanNote = 'Could not read the production plan ('+e.message+') — Planned columns left for manual entry.'; return null; }
 }
+let effInputCache = {};   // 'from|to' -> {key: {rejKg,wastage,remarks}}
+let effEdits = {};        // key -> {rejKg,wastage,remarks,_row} unsaved edits
+let effCurRows = [];      // rows currently shown in the preview
+let effInputNote = '';
+async function effGetInputs(from, to, force){
+  effInputNote='';
+  if(!URLS.planApi) return {};
+  if(from>to){ const x=from; from=to; to=x; }
+  const ck=from+'|'+to;
+  if(!force && effInputCache[ck]) return effInputCache[ck];
+  try{
+    const res = await fetch(`${URLS.planApi}?action=inputs&from=${from}&to=${to}&t=${Date.now()}`);
+    const j = await res.json();
+    if(!j.ok) throw new Error(j.error||'error');
+    if(!j.inputs){ effInputNote='Saving Rejects/Wastage/Remarks needs the updated Plan script (redeploy as a new version).'; return {}; }
+    const m={}; (j.rows||[]).forEach(r=>{ m[r.key]={rejKg:r.rejKg, wastage:r.wastage, remarks:r.remarks}; });
+    effInputCache[ck]=m; return m;
+  }catch(e){ effInputNote='Could not read saved entries ('+e.message+').'; return {}; }
+}
+// Apply saved entries, then unsaved edits, onto report rows
+function effApplyInputs(rows, saved){
+  rows.forEach(x=>{
+    const v = Object.assign({}, saved[x.key]||{}, effEdits[x.key]||{});
+    x.manRejKg = (v.rejKg===''||v.rejKg==null) ? '' : +v.rejKg;
+    x.wastage = v.wastage||''; x.remarks = v.remarks||'';
+    x.rejKg = x.manRejKg!=='' ? x.manRejKg : (x.qaRejKg||0);
+  });
+}
+function effEdit(i, field, val){
+  const x = effCurRows[i]; if(!x) return;
+  const e = effEdits[x.key] || (effEdits[x.key] = {rejKg:x.manRejKg, wastage:x.wastage, remarks:x.remarks});
+  e[field] = field==='rejKg' ? (String(val).trim()===''?'':+val) : val;
+  e._row = {key:x.key, date:x.date, shift:x.shift, line:x.line, product:x.product, stage:x.stage};
+  effSetDirtyNote();
+}
+function effSetDirtyNote(){
+  const n=Object.keys(effEdits).length, el=$('eff-input-status');
+  if(el) el.innerHTML = n ? `<span style="color:#b07800;font-weight:700">${n} unsaved entr${n>1?'ies':'y'} — press 💾 Save entries</span>` : (effInputNote?`<span style="color:#b07800">${escH(effInputNote)}</span>`:'');
+}
+async function saveEffInputs(){
+  const keys=Object.keys(effEdits); const el=$('eff-input-status');
+  if(!keys.length){ if(el) el.textContent='Nothing to save.'; return true; }
+  if(!URLS.planApi){ if(el) el.textContent='Saving needs the Plan script URL set up.'; return false; }
+  const rows = keys.map(k=>{ const e=effEdits[k]; return Object.assign({}, e._row, {rejKg:e.rejKg, wastage:e.wastage||'', remarks:e.remarks||''}); });
+  let by=''; try{ by=localStorage.getItem('shiPlanBy')||''; }catch(e){}
+  const btn=$('eff-save-btn'), old=btn.textContent; btn.textContent='⏳ Saving…'; btn.disabled=true;
+  try{
+    const res=await fetch(URLS.planApi,{method:'POST', body:JSON.stringify({action:'saveInputs', by, pin:($('plan-pin')||{}).value||'', rows})});
+    const j=await res.json();
+    if(!j.ok){ if(j.error==='PIN') throw new Error('Planner PIN needed — enter it once in the Production Plan window'); throw new Error(j.error||'Save failed'); }
+    if(j.saved===undefined) throw new Error('the Plan script needs updating (redeploy as a new version)');
+    effEdits={}; effInputCache={};
+    if(el) el.innerHTML=`<span style="color:var(--teal);font-weight:700">✓ Saved ${rows.length} entr${rows.length>1?'ies':'y'}</span>`;
+    return true;
+  }catch(e){ if(el) el.innerHTML=`<span style="color:var(--red);font-weight:700">Not saved: ${escH(e.message)}</span>`; return false; }
+  finally{ btn.textContent=old; btn.disabled=false; }
+}
 let effRenderSeq = 0;
 async function renderEffReport(){
   const from=$('eff-from').value, to=$('eff-to').value || from, line=$('eff-line').value||'all';
   const tb=$('eff-tbody'), st=$('eff-stats');
   if(!from){ tb.innerHTML=''; return; }
   const seq = ++effRenderSeq;
-  if(URLS.planApi) tb.innerHTML = '<tr><td colspan="16" style="text-align:center;color:var(--text3);padding:14px">Loading plan…</td></tr>';
-  const plan = await effGetPlan(from, to);
+  if(URLS.planApi) tb.innerHTML = '<tr><td colspan="18" style="text-align:center;color:var(--text3);padding:14px">Loading plan…</td></tr>';
+  const [plan, saved] = await Promise.all([effGetPlan(from, to), effGetInputs(from, to)]);
   if(seq !== effRenderSeq) return; // a newer render started
   const R = buildEffRows(from, to, line, plan);
+  effApplyInputs(R.rows, saved);
+  effCurRows = R.rows;
+  effSetDirtyNote();
   const a = effAgg(R.rows);
   const days = new Set(R.rows.map(x=>x.date)).size;
   const effTxt = v => v==null ? '–' : (v*100).toFixed(0)+'%';
@@ -4470,13 +4537,14 @@ async function renderEffReport(){
     + card('Rejects', a.rejKg.toFixed(1)+' kg', R.unmatched.length ? `${R.unmatched.length} entr${R.unmatched.length>1?'ies':'y'} not matched to a row` : 'from Quality Rejects sheet');
   const pn = $('eff-plan-note'); if(pn) pn.textContent = effPlanNote;
   if(!R.rows.length){
-    tb.innerHTML = `<tr><td colspan="16" style="text-align:center;color:var(--text3);padding:18px">No Production DB rows or plan items for ${R.from}${R.to!==R.from?' to '+R.to:''}${line!=='all'?' on '+lname(line):''}. If production was entered today, press ↻ Refresh first.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="18" style="text-align:center;color:var(--text3);padding:18px">No Production DB rows or plan items for ${R.from}${R.to!==R.from?' to '+R.to:''}${line!=='all'?' on '+lname(line):''}. If production was entered today, press ↻ Refresh first.</td></tr>`;
     return;
   }
   const n0 = v => v ? Math.round(v).toLocaleString() : '–';
   const n1 = v => v ? (Math.round(v*10)/10).toLocaleString() : '–';
   const stCol = s => s==='Planned' ? 'var(--teal)' : s==='Un Planned' ? '#b07800' : 'var(--text3)';
-  tb.innerHTML = R.rows.map(x => `<tr${x.synthetic?' style="background:#fdf2f2"':''}>
+  const inSt = 'width:100%;font-size:10.5px;padding:3px 5px;border:1px solid #e0c98a;border-radius:4px;background:#fffbea';
+  tb.innerHTML = R.rows.map((x,i) => `<tr${x.synthetic?' style="background:#fdf2f2"':''}>
     <td style="text-align:left;white-space:nowrap">${x.date}</td><td style="text-align:left">${x.shift}</td>
     <td style="text-align:left;font-weight:600;color:${stCol(x.status)}">${x.status||'–'}</td>
     <td style="text-align:left" class="tname" title="${escH(x.lineName)}">${escH(x.lineName)}</td><td style="text-align:left">${escH(x.stage||'')}</td>
@@ -4485,8 +4553,11 @@ async function renderEffReport(){
     <td style="text-align:right">${n0(x.runMin)}</td><td style="text-align:right">${n1(x.std)}</td>
     <td style="text-align:right">${n1(x.actual)}</td><td style="text-align:right;font-weight:700;color:${effCol(x.eff)}">${effTxt(x.eff)}</td>
     <td style="text-align:right;font-weight:700;color:${effCol(x.planPct)}">${effTxt(x.planPct)}</td>
-    <td style="text-align:right">${n0(x.downtime)}</td><td style="text-align:right">${x.rejKg?x.rejKg.toFixed(2):'–'}</td>
-    <td style="text-align:left;max-width:240px;white-space:normal">${escH(x.notes||'')}</td></tr>`).join('');
+    <td style="text-align:right">${n0(x.downtime)}</td>
+    <td style="min-width:62px"><input type="number" step="any" min="0" value="${x.manRejKg}" placeholder="${x.qaRejKg?x.qaRejKg.toFixed(2):''}" title="${x.qaRejKg?'Quality Rejects sheet: '+x.qaRejKg.toFixed(2)+' kg — type to replace':'Rejects (kg)'}" style="${inSt};text-align:right" oninput="effEdit(${i},'rejKg',this.value)"></td>
+    <td style="min-width:90px"><input type="text" value="${escH(x.wastage)}" placeholder="e.g. 35 labels" style="${inSt}" oninput="effEdit(${i},'wastage',this.value)"></td>
+    <td style="text-align:left;max-width:200px;white-space:normal">${escH(x.notes||'')}</td>
+    <td style="min-width:170px"><input type="text" value="${escH(x.remarks)}" style="${inSt}" oninput="effEdit(${i},'remarks',this.value)"></td></tr>`).join('');
 }
 
 function loadExcelJS(){
@@ -4503,12 +4574,14 @@ function loadExcelJS(){
 function exportEffReport(){
   const btn=$('eff-export-btn'); const old=btn.textContent;
   btn.textContent='⏳ Building…'; btn.disabled=true;
-  loadExcelJS().then(buildEffWorkbook).catch(e=>alert('Export failed: '+e.message))
+  (Object.keys(effEdits).length ? saveEffInputs() : Promise.resolve(true))
+    .then(()=>loadExcelJS()).then(buildEffWorkbook).catch(e=>alert('Export failed: '+e.message))
     .finally(()=>{ btn.textContent=old; btn.disabled=false; });
 }
 async function buildEffWorkbook(){
   const from=$('eff-from').value, to=$('eff-to').value||from, line=$('eff-line').value||'all';
   const R = buildEffRows(from, to, line, await effGetPlan(from, to));
+  effApplyInputs(R.rows, await effGetInputs(from, to));
   if(!R.rows.length){ alert('No Production DB rows or plan items for the selected dates.'); return; }
   const wb = new ExcelJS.Workbook(); wb.creator='SHI Manufacturing Dashboard'; wb.created=new Date();
   const NAVY='FF1F3A5F', ENTRY='FFFFF6D5', GREY='FFF2F4F7';
@@ -4548,8 +4621,8 @@ async function buildEffWorkbook(){
       const isHead = x.head===x;
       const vals=[dt(x.date), x.status||null, x.shift, x.lineName, x.stage||'', x.product,
         isHead && x.planMin ? Math.round(x.planMin) : null, isHead && x.planQty ? r2(x.planQty) : null,
-        Math.round(x.runMin), x.rate?r2(x.rate):null, x.std?r2(x.std):null, x.actual, x.rejKg?r2(x.rejKg):null, null,
-        x.downtime?Math.round(x.downtime):null, null, null, x.notes||'', null];
+        Math.round(x.runMin), x.rate?r2(x.rate):null, x.std?r2(x.std):null, x.actual, x.rejKg?r2(x.rejKg):null, x.wastage||null,
+        x.downtime?Math.round(x.downtime):null, null, null, x.notes||'', x.remarks||null];
       vals.forEach((v,j)=>{ if(v!==null) row.getCell(j+1).value=v; });
       row.getCell(16).value={formula:`IF(K${rn}>0,L${rn}/K${rn},"")`, result: x.std>0 ? x.actual/x.std : ''};
       if(isHead && x.group){
