@@ -735,7 +735,7 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
           <option value="perHr">View: Cost per Hour</option>
           <option value="perKg">View: Cost per kg</option>
         </select>
-        <div style="font-size:10px;color:var(--text3);" title="Actual: each employee-day costed as normal hrs × LKR 342.13 + OT hrs × LKR 243.75 (+ Sun/Poya hrs × LKR 325.00). Standard: headcount × LKR 315.30/hr = 8 normal + 3 OT hrs ÷ 11.">Normal hrs × LKR 342.13 + OT hrs × LKR 243.75 · Std LKR 315.30/hr</div>
+        <div style="font-size:10px;color:var(--text3);" title="Actual: each employee-day costed as normal hrs × LKR 329.75 + OT hrs × LKR 232.50 (+ Sun/Poya hrs × LKR 310.00), 80:20 helper:operator mix. Standard: headcount × LKR 303.23/hr = 8 normal + 3 OT hrs ÷ 11.">Normal hrs × LKR 329.75 + OT hrs × LKR 232.50 · Std LKR 303.23/hr</div>
       </div>
     </div>
   </div>
@@ -1700,8 +1700,10 @@ function isSundayOrPoya(dateStr) {
 //   Standard day = 8 normal + 3 OT working hrs (+ 1 hr unpaid break)
 // Monthly package (LKR): Basic, Hard Allowance, Production Allowance,
 // Food 7,800, Boarding 5,000, EPF/ETF, Attendance Bonus 6,000 (OT excluded).
-// Employees aren't tagged helper/operator in the ERP export, so costing uses
-// the simple average of the two roles (same basis as before).
+// Employees aren't tagged helper/operator yet, so costing uses a weighted
+// average of the two roles: HELPER_SHARE of hours at helper rates, the rest at
+// operator rates (80:20 per HOM, 27 Nov 2026 — was a simple 50:50 average).
+// Change HELPER_SHARE here to adjust the mix; it is the only place it is set.
 const EMPLOYMENT_RATES = (() => {
   const role = (basic, hardAllow, prodAllow, epfEtf) => {
     const monthlyExOT = basic + hardAllow + prodAllow + 7800 + 5000 + epfEtf + 6000;
@@ -1709,15 +1711,16 @@ const EMPLOYMENT_RATES = (() => {
   };
   const helper   = role(30000, 1000, 10000, 4500); // 64,300/month → 321.50 / 225.00 / 300.00
   const operator = role(35000, 1000, 12500, 5250); // 72,550/month → 362.75 / 262.50 / 350.00
-  const avg = k => (helper[k] + operator[k]) / 2;
-  const normalHr = avg('normalHr'), otHr = avg('otHr'), dotHr = avg('dotHr'); // 342.13 / 243.75 / 325.00
+  const HELPER_SHARE = 0.80; // helpers' share of labour hours (operators = 1 − this)
+  const avg = k => helper[k] * HELPER_SHARE + operator[k] * (1 - HELPER_SHARE);
+  const normalHr = avg('normalHr'), otHr = avg('otHr'), dotHr = avg('dotHr'); // 329.75 / 232.50 / 310.00
   const NORMAL_DAY_HRS = 8, STD_OT_HRS = 3;
   const SATURDAY_NORMAL_HRS = 5; // 8 am–1 pm; OT after 1 pm (5 × 8 + 5 = 45-hr week)
-  const stdDayCost = normalHr * NORMAL_DAY_HRS + otHr * STD_OT_HRS;          // 3,468.25 per person
+  const stdDayCost = normalHr * NORMAL_DAY_HRS + otHr * STD_OT_HRS;          // 3,335.50 per person
   return {
-    helper, operator, normalHr, otHr, dotHr,
+    helper, operator, HELPER_SHARE, normalHr, otHr, dotHr,
     NORMAL_DAY_HRS, STD_OT_HRS, SATURDAY_NORMAL_HRS, stdDayCost,
-    // Standard-day cost per working hour (3,468.25 ÷ 11 = 315.30). Used ONLY
+    // Standard-day cost per working hour (3,335.50 ÷ 11 = 303.23). Used ONLY
     // where hours can't be split into normal/OT — product standards and the
     // fallback when Labour Allocation isn't loaded.
     stdDayHr: stdDayCost / (NORMAL_DAY_HRS + STD_OT_HRS),
