@@ -735,7 +735,7 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
           <option value="perHr">View: Cost per Hour</option>
           <option value="perKg">View: Cost per kg</option>
         </select>
-        <div style="font-size:10px;color:var(--text3);" title="Actual: each employee-day costed as normal hrs × LKR 329.75 + OT hrs × LKR 232.50 (+ Sun/Poya hrs × LKR 310.00), 80:20 helper:operator mix. Standard: headcount × LKR 303.23/hr = 8 normal + 3 OT hrs ÷ 11.">Normal hrs × LKR 329.75 + OT hrs × LKR 232.50 · Std LKR 303.23/hr</div>
+        <div style="font-size:10px;color:var(--text3);" title="Actual: each employee-day costed as normal hrs × LKR 329.75 + OT hrs × LKR 232.50 (+ Sun/Poya hrs × LKR 310.00), 80:20 helper:operator mix. Standard: headcount × LKR 310.28/hr = 8 normal + 3 OT day ÷ 10.75 working hrs.">Normal hrs × LKR 329.75 + OT hrs × LKR 232.50 · Std LKR 310.28/hr</div>
       </div>
     </div>
   </div>
@@ -1715,15 +1715,18 @@ const EMPLOYMENT_RATES = (() => {
   const avg = k => helper[k] * HELPER_SHARE + operator[k] * (1 - HELPER_SHARE);
   const normalHr = avg('normalHr'), otHr = avg('otHr'), dotHr = avg('dotHr'); // 329.75 / 232.50 / 310.00
   const NORMAL_DAY_HRS = 8, STD_OT_HRS = 3;
+  const STD_WORKING_HRS = 10.75; // 12-hr day − 1.25 hrs breaks = productive time per standard day
   const SATURDAY_NORMAL_HRS = 5; // 8 am–1 pm; OT after 1 pm (5 × 8 + 5 = 45-hr week)
   const stdDayCost = normalHr * NORMAL_DAY_HRS + otHr * STD_OT_HRS;          // 3,335.50 per person
   return {
     helper, operator, HELPER_SHARE, normalHr, otHr, dotHr,
     NORMAL_DAY_HRS, STD_OT_HRS, SATURDAY_NORMAL_HRS, stdDayCost,
-    // Standard-day cost per working hour (3,335.50 ÷ 11 = 303.23). Used ONLY
+    // Standard-day cost per WORKING hour: 3,335.50 ÷ 10.75 = 310.28 (12-hr day
+    // minus 1.25 hrs breaks; per HOM, 27 Nov 2026 — was ÷ 11 paid hrs). Used ONLY
     // where hours can't be split into normal/OT — product standards and the
     // fallback when Labour Allocation isn't loaded.
-    stdDayHr: stdDayCost / (NORMAL_DAY_HRS + STD_OT_HRS),
+    STD_WORKING_HRS,
+    stdDayHr: stdDayCost / STD_WORKING_HRS,
     // Contract manpower (EPF entered as "C/MP"): fixed Rs 2,800 per day worked,
     // no OT and no Double OT (confirmed by HOM, 24 Sep 2026).
     CONTRACT_DAY_RATE: 2800,
@@ -2496,7 +2499,7 @@ function getProdActuals(from, to) {
   });
 
   // Run time can't be split into normal/OT here, so the fallback uses the
-  // standard-day rate (8 normal + 3 OT hrs ÷ 11).
+  // standard-day rate (8 normal + 3 OT day ÷ 10.75 working hrs).
   const stdDayHr = EMPLOYMENT_RATES.stdDayHr;
 
   const promoRunHrs = (lineAgg[PROMO_LINE] && lineAgg[PROMO_LINE].runHrs) || 0;
@@ -2518,7 +2521,7 @@ function renderHourlyRates() {
   if(!allocData || allocData.filesFound === 0) return;
 
   const pt        = allocData.productTotals || {};
-  const stdDayHr  = EMPLOYMENT_RATES.stdDayHr; // standard 8+3 day ÷ 11 hrs — for Standard LKR/CS only
+  const stdDayHr  = EMPLOYMENT_RATES.stdDayHr; // standard 8+3 day ÷ 10.75 working hrs — for Standard LKR/CS only
   const lineSelectEarly = document.getElementById('hr-line-filter');
 
   // Populate this section's own line options once (ERP descriptive names)
