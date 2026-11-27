@@ -670,7 +670,7 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
           <div class="tscroll" style="max-height:50vh;"><table class="tcompact" id="plan-table">
             <thead><tr>
               <th style="width:24px">#</th><th style="text-align:left;width:190px">Line</th><th style="text-align:left">Product SKU</th><th style="text-align:left;width:110px">Stage</th>
-              <th style="width:90px">Planned Qty (CS)</th><th style="width:70px">Rated CS/hr</th><th style="width:90px">Planned Time (min)</th><th style="text-align:left;width:170px">Notes</th><th style="width:30px"></th>
+              <th style="width:90px">Planned Qty (CS / batches)</th><th style="width:70px">Rated CS/hr</th><th style="width:90px">Planned Time (min)</th><th style="text-align:left;width:170px">Notes</th><th style="width:30px"></th>
             </tr></thead>
             <tbody id="plan-tbody"></tbody>
             <tfoot id="plan-tfoot"></tfoot>
@@ -4133,14 +4133,59 @@ let planPinRequired = false;
 const PLAN_AVAIL_MIN = OEE_SHIFT_MIN - OEE_BREAK_MIN; // 645 min per shift
 const escH = s => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
-function planSkuStages(product){
-  return (PROD_SKU_STAGES[product]||[]).filter(s=>s.stage);
+// Planning-only items not in the Production DB SKU list (HOM list, 27 Nov 2026).
+// Batch stages (mixing / soap making / incense batches) — actuals live in the
+// Batch Production Master, so the efficiency report shows them for info only.
+// Finished-goods packs (Sathosa, Ultra Power Wash 40 ml) — add the same names to
+// the Production DB SKU list so supervisors can log them, then Plan vs Actual
+// matches automatically. If the Production DB later carries the same
+// product + stage, that entry is used and the one here is ignored.
+const PLAN_EXTRA_ITEMS = [
+  ['LBML','Air Freshener','Batch'], ['LBML','Aqua Fresh','Batch'], ['BSL','Bar Soap','Batch'], ['BSL','Chaya','Batch'],
+  ['CPL','Clomax Bleaching Powder','Batch'], ['LBML','Clomax Bleaching Liquid','Batch'],
+  ['DPML','Araliya','Batch'], ['DPML','Floral','Batch'], ['DPML','Jasmin','Batch'], ['DPML','Lavender D/P','Batch'],
+  ['DPPL','Lavender 2 kg (Sathosa)','Finish goods'], ['DPPL','Floral 2 kg (Sathosa)','Finish goods'], ['DPPL','Lavender 1 kg (Sathosa)','Finish goods'],
+  ['DPPL','Araliya 1Kg (Sathosa)','Finish goods'], ['DPPL','Jasmine 1kg (Sathosa)','Finish goods'], ['DPPL','Floral 1 kg (Sathosa)','Finish goods'],
+  ['LBML','Dishwash Liquid','Batch'], ['LBML','Dishwash Liquid Refill','Batch'], ['ISL','Dharma','Batch'], ['ISL','Dishwash','Batch'],
+  ['LBML','Mellow Blue – 40 ml','Batch'], ['LBML','Mellow Green – 40 ml','Batch'], ['LBML','Mellow M/N – 40 ml','Batch'], ['LBML','Mellow Pink – 40 ml','Batch'],
+  ['LBML','Germol','Batch'], ['LBML','Handwash','Batch'], ['ISL','Mosguard','Batch'], ['BSL','Nature Papaya','Batch'], ['LBML','Pine Oil','Batch'],
+  ['BSL','Romo Hotel Soap','Batch'], ['CPL','Scouring Powder','Batch'], ['LBML','Ultra Power Blue','Batch'],
+  ['LLPL','Ultra Power Wash Rose – 40 ml','Finish goods'], ['LBML','Ultra Power Wash Rose – 40 ml','Batch'],
+  ['LLPL','Ultra Power Wash Lavender – 40 ml','Finish goods'], ['LBML','Ultra Power Wash Lavender – 40 ml','Batch'],
+  ['BSL','Tharu','Batch'], ['BSL','Tharu (Sathosa)','Finish goods'], ['BSL','Star Power (Sathosa)','Finish goods'],
+];
+const isBatchStage = st => effNorm(st)==='batch';
+// Catalogue for the plan dropdowns: product -> [{stage, line}] from the
+// Production DB SKU list plus PLAN_EXTRA_ITEMS. A product's stages may sit on
+// different lines (e.g. Mellow 40 ml: Batch on LBML, packing on LPSL).
+let _planCat = null, _planCatSrc = null;
+function planCatalog(){
+  if(_planCat && _planCatSrc===PROD_SKU_STAGES) return _planCat;
+  const cat = {};
+  Object.entries(PROD_SKU_STAGES).forEach(([p,sts])=>{ (sts||[]).filter(s=>s.stage).forEach(s=>{ (cat[p]=cat[p]||[]).push({stage:s.stage, line:s.line||''}); }); });
+  const byNorm = {}; Object.keys(cat).forEach(p=>byNorm[effNorm(p)]=p);
+  PLAN_EXTRA_ITEMS.forEach(([line,prod,stage])=>{
+    const p = byNorm[effNorm(prod)] || prod;
+    const list = cat[p] || (cat[p]=[]); byNorm[effNorm(p)] = p;
+    if(!list.some(s=>effNorm(s.stage)===effNorm(stage) && (s.line===line || !s.line))) list.push({stage, line});
+  });
+  // Batch stage first, then the sheet's order
+  Object.values(cat).forEach(l=>l.sort((a,b)=>(isBatchStage(b.stage)?1:0)-(isBatchStage(a.stage)?1:0)));
+  _planCat = cat; _planCatSrc = PROD_SKU_STAGES;
+  return cat;
 }
-function planLineOf(product){
-  const st = planSkuStages(product); return st.length ? (st[st.length-1].line||'') : '';
+function planSkuStages(product, line){
+  const st = planCatalog()[product]||[];
+  return line ? st.filter(s=>s.line===line) : st;
+}
+function planLineOf(product, stage){
+  const st = planSkuStages(product);
+  if(stage){ const hit = st.find(s=>effNorm(s.stage)===effNorm(stage)); if(hit) return hit.line||''; }
+  return st.length ? (st[st.length-1].line||'') : '';
 }
 function planLines(){
-  const set = new Set(Object.keys(PROD_SKU_STAGES).map(planLineOf).filter(Boolean));
+  const set = new Set();
+  Object.values(planCatalog()).forEach(l=>l.forEach(s=>{ if(s.line) set.add(s.line); }));
   return [...set].sort((a,b)=>lname(a).localeCompare(lname(b)));
 }
 function planRateFor(product, stage){
@@ -4180,7 +4225,7 @@ async function loadPlanDay(){
     $('plan-status').textContent='Loading saved plan…';
     try{
       const rows = (await planFetch(date, date, true)).filter(r=>r.shift===shift);
-      planRows = rows.map(r=>({line:r.line||planLineOf(r.product), product:r.product, stage:r.stage, qty:r.qty||'',
+      planRows = rows.map(r=>({line:r.line||planLineOf(r.product,r.stage), product:r.product, stage:r.stage, qty:r.qty||'',
         rate:r.rate||planRateFor(r.product,r.stage), mins:r.mins||'', minsManual:true, notes:r.notes||''}));
       if(rows.length){ planMeta={by:rows[0].by, savedAt:rows[0].savedAt}; if(rows[0].by) $('plan-by').value=rows[0].by; }
       $('plan-status').textContent = rows.length ? `Saved plan loaded · ${rows.length} item(s)${planMeta.savedAt?' · last saved '+new Date(planMeta.savedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):''}${planMeta.by?' by '+planMeta.by:''}` : 'No plan saved for this date/shift yet.';
@@ -4196,11 +4241,14 @@ function delPlanRow(i){ planRows.splice(i,1); if(!planRows.length) planRows.push
 
 function renderPlanRows(){
   const lines = planLines();
-  const allSkus = Object.keys(PROD_SKU_STAGES).sort((a,b)=>a.localeCompare(b));
+  const allSkus = Object.keys(planCatalog()).sort((a,b)=>a.localeCompare(b));
   $('plan-tbody').innerHTML = planRows.map((r,i)=>{
-    const skus = r.line ? allSkus.filter(p=>planLineOf(p)===r.line) : allSkus;
+    const skus = r.line ? allSkus.filter(p=>planSkuStages(p, r.line).length) : allSkus;
     const skuList = (r.product && !skus.includes(r.product)) ? [r.product, ...skus] : skus;
-    const stages = planSkuStages(r.product);
+    let stages = planSkuStages(r.product, r.line);
+    if(!stages.length) stages = planSkuStages(r.product);
+    if(r.stage && !stages.some(s=>s.stage===r.stage)) stages = [{stage:r.stage, line:r.line}, ...stages];
+    const batch = isBatchStage(r.stage);
     return `<tr>
       <td style="text-align:center;color:var(--text3)">${i+1}</td>
       <td><select style="width:100%;font-size:11px;padding:4px" onchange="planSet(${i},'line',this.value)">
@@ -4209,8 +4257,8 @@ function renderPlanRows(){
         <option value="">— select SKU —</option>${skuList.map(p=>`<option value="${escH(p)}"${p===r.product?' selected':''}>${escH(p)}</option>`).join('')}</select></td>
       <td><select style="width:100%;font-size:11px;padding:4px" onchange="planSet(${i},'stage',this.value)" ${stages.length?'':'disabled'}>
         ${stages.map(s=>`<option value="${escH(s.stage)}"${s.stage===r.stage?' selected':''}>${escH(s.stage)}</option>`).join('')}</select></td>
-      <td><input type="number" min="0" step="any" value="${r.qty}" style="width:100%;font-size:11px;padding:4px;text-align:right;border:1px solid var(--border2);border-radius:4px" oninput="planSet(${i},'qty',this.value)"></td>
-      <td style="text-align:right" id="plan-rate-${i}">${r.rate?r.rate:'–'}</td>
+      <td><input type="number" min="0" step="any" value="${r.qty}" placeholder="${batch?'batches':'CS'}" title="${batch?'Number of batches':'Cases'}" style="width:100%;font-size:11px;padding:4px;text-align:right;border:1px solid ${batch?'#9ec5e8':'var(--border2)'};border-radius:4px" oninput="planSet(${i},'qty',this.value)"></td>
+      <td style="text-align:right" id="plan-rate-${i}" title="${r.rate?'':'No rated speed — enter Planned Time'}">${r.rate?r.rate:(r.product?'<span style="color:#b07800">enter time</span>':'–')}</td>
       <td><input type="number" min="0" step="1" id="plan-mins-${i}" value="${r.mins}" style="width:100%;font-size:11px;padding:4px;text-align:right;border:1px solid var(--border2);border-radius:4px" oninput="planSet(${i},'mins',this.value)"></td>
       <td><input type="text" value="${escH(r.notes)}" style="width:100%;font-size:11px;padding:4px;border:1px solid var(--border2);border-radius:4px" oninput="planSet(${i},'notes',this.value)"></td>
       <td><button class="btn" style="padding:2px 7px" title="Remove" onclick="delPlanRow(${i})">✕</button></td></tr>`;
@@ -4220,14 +4268,27 @@ function renderPlanRows(){
 function planCalcMins(r){ return (r.rate>0 && +r.qty>0) ? Math.round(+r.qty/r.rate*60) : ''; }
 function planSet(i, field, val){
   const r = planRows[i]; if(!r) return;
-  if(field==='line'){ r.line=val; if(r.product && val && planLineOf(r.product)!==val){ r.product=''; r.stage=''; r.rate=0; } renderPlanRows(); return; }
+  if(field==='line'){
+    r.line=val;
+    if(r.product && val){
+      const st = planSkuStages(r.product, val);
+      if(!st.length){ r.product=''; r.stage=''; r.rate=0; }
+      else if(!st.some(s=>s.stage===r.stage)){ r.stage=st[st.length-1].stage; r.rate=planRateFor(r.product,r.stage); r.minsManual=false; r.mins=planCalcMins(r); }
+    }
+    renderPlanRows(); return;
+  }
   if(field==='product'){
-    r.product=val; const st=planSkuStages(val);
-    r.stage = st.length ? st[st.length-1].stage : '';  // default = final stage (normally Packing)
-    if(val && !r.line) r.line = planLineOf(val);
+    r.product=val;
+    const st = planSkuStages(val, r.line).length ? planSkuStages(val, r.line) : planSkuStages(val);
+    const pick = st.length ? st[st.length-1] : null;   // default = final stage on that line (normally Packing)
+    r.stage = pick ? pick.stage : '';
+    if(pick && pick.line) r.line = pick.line;
     r.rate = planRateFor(r.product, r.stage); r.minsManual=false; r.mins=planCalcMins(r); renderPlanRows(); return;
   }
-  if(field==='stage'){ r.stage=val; r.rate=planRateFor(r.product,r.stage); r.minsManual=false; r.mins=planCalcMins(r); renderPlanRows(); return; }
+  if(field==='stage'){
+    r.stage=val; const ln = planLineOf(r.product, val); if(ln) r.line = ln;
+    r.rate=planRateFor(r.product,r.stage); r.minsManual=false; r.mins=planCalcMins(r); renderPlanRows(); return;
+  }
   if(field==='qty'){ r.qty=val; if(!r.minsManual){ r.mins=planCalcMins(r); const m=$('plan-mins-'+i); if(m) m.value=r.mins; } }
   if(field==='mins'){ r.mins=val; r.minsManual = val!==''; if(val==='') { r.mins=planCalcMins(r); } }
   if(field==='notes') r.notes=val;
@@ -4237,10 +4298,10 @@ function planValidRows(){ return planRows.filter(r=>r.product && +r.qty>0); }
 function renderPlanTotals(){
   const v = planValidRows();
   const byLine = {};
-  v.forEach(r=>{ const c=r.line||planLineOf(r.product)||'?'; byLine[c]=(byLine[c]||0)+(+r.mins||0); });
-  const totQty = v.reduce((s,r)=>s+(+r.qty||0),0), totMin = v.reduce((s,r)=>s+(+r.mins||0),0);
+  v.forEach(r=>{ const c=r.line||planLineOf(r.product,r.stage)||'?'; byLine[c]=(byLine[c]||0)+(+r.mins||0); });
+  const totQty = v.filter(r=>!isBatchStage(r.stage)).reduce((s,r)=>s+(+r.qty||0),0), totMin = v.reduce((s,r)=>s+(+r.mins||0),0);
   $('plan-tfoot').innerHTML = `<tr style="font-weight:700;background:var(--surface2)"><td></td><td colspan="3" style="text-align:left">${v.length} item(s) planned</td>
-    <td style="text-align:right">${Math.round(totQty).toLocaleString()}</td><td></td><td style="text-align:right">${Math.round(totMin).toLocaleString()}</td><td colspan="2"></td></tr>`;
+    <td style="text-align:right" title="Cases only — batches not added in">${Math.round(totQty).toLocaleString()} CS</td><td></td><td style="text-align:right">${Math.round(totMin).toLocaleString()}</td><td colspan="2"></td></tr>`;
   $('plan-load-summary').innerHTML = Object.entries(byLine).sort((a,b)=>lname(a[0]).localeCompare(lname(b[0]))).map(([c,m])=>{
     const pctL = m/PLAN_AVAIL_MIN*100;
     return `<span style="margin-left:10px;white-space:nowrap">${escH(c)}: <b style="color:${pctL>100?'var(--red)':'var(--text)'}">${(m/60).toFixed(1)}h</b> (${pctL.toFixed(0)}% of ${(PLAN_AVAIL_MIN/60).toFixed(2)}h)</span>`;
@@ -4254,7 +4315,7 @@ async function copyPlanFrom(){
   try{
     const rows=(await planFetch(src,src,true)).filter(r=>r.shift===shift);
     if(!rows.length){ $('plan-status').textContent=`No ${shift} plan saved on ${src}.`; return; }
-    planRows = rows.map(r=>({line:r.line||planLineOf(r.product), product:r.product, stage:r.stage, qty:r.qty||'',
+    planRows = rows.map(r=>({line:r.line||planLineOf(r.product,r.stage), product:r.product, stage:r.stage, qty:r.qty||'',
       rate:planRateFor(r.product,r.stage)||r.rate, mins:r.mins||'', minsManual:true, notes:r.notes||''}));
     renderPlanRows();
     $('plan-status').textContent=`Copied ${rows.length} item(s) from ${src} — edit as needed, then Save.`;
@@ -4266,7 +4327,7 @@ async function savePlan(){
   if(!date){ $('plan-status').textContent='Pick the plan date first.'; return; }
   if(!URLS.planApi){ $('plan-status').textContent='Saving is not set up yet — see the note above. You can still View / Print.'; return; }
   const incomplete = planRows.filter(r=>r.product && !(+r.qty>0)).length;
-  const rows = planValidRows().map(r=>({line:r.line||planLineOf(r.product), lineName:lname(r.line||planLineOf(r.product)),
+  const rows = planValidRows().map(r=>({line:r.line||planLineOf(r.product,r.stage), lineName:lname(r.line||planLineOf(r.product,r.stage)),
     product:r.product, stage:r.stage, qty:+r.qty, rate:r.rate||0, mins:+r.mins||0, notes:r.notes||''}));
   try{ localStorage.setItem('shiPlanBy', by); }catch(e){}
   const btn=$('plan-save-btn'), old=btn.textContent; btn.textContent='⏳ Saving…'; btn.disabled=true;
@@ -4291,14 +4352,14 @@ function printPlan(){
   const [y,m,d] = date.split('-').map(Number);
   const longD = new Date(y,m-1,d).toLocaleDateString('en-GB',{weekday:'long',day:'2-digit',month:'long',year:'numeric'});
   const groups = {};
-  v.forEach(r=>{ const c=r.line||planLineOf(r.product)||'—'; (groups[c]=groups[c]||[]).push(r); });
+  v.forEach(r=>{ const c=r.line||planLineOf(r.product,r.stage)||'—'; (groups[c]=groups[c]||[]).push(r); });
   const hm = mins => { mins=Math.round(+mins||0); return `${Math.floor(mins/60)}h ${String(mins%60).padStart(2,'0')}m`; };
   let n=0, body='';
   Object.keys(groups).sort((a,b)=>lname(a).localeCompare(lname(b))).forEach(c=>{
     const rs=groups[c], lm=rs.reduce((s,r)=>s+(+r.mins||0),0);
     rs.forEach((r,i)=>{ n++; body+=`<tr>${i===0?`<td rowspan="${rs.length}" class="ln">${escH(lname(c))}</td>`:''}<td class="c">${n}</td><td>${escH(r.product)}</td><td>${escH(r.stage)}</td>
-      <td class="r">${(+r.qty).toLocaleString()}</td><td class="r">${r.rate||'–'}</td><td class="r">${Math.round(+r.mins||0)}</td><td>${escH(r.notes)}</td></tr>`; });
-    body+=`<tr class="sub"><td colspan="4" class="r">${escH(lname(c))} — line load</td><td class="r">${rs.reduce((s,r)=>s+(+r.qty||0),0).toLocaleString()}</td><td></td><td class="r">${hm(lm)}</td><td>${(lm/PLAN_AVAIL_MIN*100).toFixed(0)}% of ${hm(PLAN_AVAIL_MIN)} available${lm>PLAN_AVAIL_MIN?' — <b>over capacity</b>':''}</td></tr>`;
+      <td class="r">${(+r.qty).toLocaleString()}${isBatchStage(r.stage)?' batches':''}</td><td class="r">${r.rate||'–'}</td><td class="r">${Math.round(+r.mins||0)}</td><td>${escH(r.notes)}</td></tr>`; });
+    body+=`<tr class="sub"><td colspan="4" class="r">${escH(lname(c))} — line load</td><td class="r">${(()=>{ const cs=rs.filter(r=>!isBatchStage(r.stage)).reduce((s,r)=>s+(+r.qty||0),0), b=rs.filter(r=>isBatchStage(r.stage)).reduce((s,r)=>s+(+r.qty||0),0); return [cs?cs.toLocaleString()+' CS':'', b?b.toLocaleString()+' batches':''].filter(Boolean).join(' · '); })()}</td><td></td><td class="r">${hm(lm)}</td><td>${(lm/PLAN_AVAIL_MIN*100).toFixed(0)}% of ${hm(PLAN_AVAIL_MIN)} available${lm>PLAN_AVAIL_MIN?' — <b>over capacity</b>':''}</td></tr>`;
   });
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Production Plan ${date} ${shift}</title><style>
     @page{size:A4 landscape;margin:12mm}
@@ -4315,7 +4376,7 @@ function printPlan(){
     <div class="bar"><button onclick="window.print()">🖨 Print</button></div>
     <h1>Daily Production Plan</h1><div class="co">Star Holdings International (Pvt) Ltd — Manufacturing</div>
     <div class="meta"><span>Date: <b>${escH(longD)}</b></span><span>Shift: <b>${escH(shift)}</b></span><span>Prepared by: <b>${escH(by||'—')}</b></span><span>Items: <b>${v.length}</b></span>${planMeta.savedAt?`<span>Saved: <b>${new Date(planMeta.savedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</b></span>`:'<span><b style="color:#c0392b">Draft — not saved</b></span>'}</div>
-    <table><thead><tr><th style="width:150px">Line</th><th style="width:22px">#</th><th>Product SKU</th><th style="width:80px">Stage</th><th style="width:80px" class="r">Planned Qty (CS)</th><th style="width:60px" class="r">Rated CS/hr</th><th style="width:75px" class="r">Planned Time (min)</th><th style="width:200px">Notes</th></tr></thead>
+    <table><thead><tr><th style="width:150px">Line</th><th style="width:22px">#</th><th>Product SKU</th><th style="width:80px">Stage</th><th style="width:95px" class="r">Planned Qty</th><th style="width:60px" class="r">Rated CS/hr</th><th style="width:75px" class="r">Planned Time (min)</th><th style="width:200px">Notes</th></tr></thead>
     <tbody>${body}</tbody></table>
     <div class="sig"><div>Prepared by (Planner)</div><div>Checked by (Production Manager)</div><div>Approved by (Head of Manufacturing)</div></div>
   </body></html>`;
@@ -4407,10 +4468,20 @@ function buildEffRows(from, to, line, plan){
   if(Array.isArray(plan)){
     planUsed = true;
     rows.forEach(x=>{ x.status='Un Planned'; });
-    const P = plan.filter(p => p.date>=from && p.date<=to && p.product && (line==='all' || (p.line||planLineOf(p.product))===line));
+    const P = plan.filter(p => p.date>=from && p.date<=to && p.product && (line==='all' || (p.line||planLineOf(p.product,p.stage))===line));
     const k3 = x => x.date+'|'+effNorm(x.product)+'|'+effNorm(x.stage);
     const k2 = x => x.date+'|'+effNorm(x.product);
     P.forEach(p => {
+      if(isBatchStage(p.stage)){
+        // Batch-stage plan item: actuals are in the Batch Production Master,
+        // so list it for information only — kept out of Plan vs Actual.
+        const code = p.line || planLineOf(p.product, p.stage);
+        rows.push({ date:p.date, shift:p.shift||'DAY', line:code, lineName:lname(code), stage:p.stage, product:p.product,
+          runMin:0, rate:0, std:0, actual:0, downtime:0, eff:null, rejKg:0, rejNos:0,
+          notes:['Batch stage — actuals in Batch Production Master', p.notes].filter(Boolean).join(' · '),
+          status:'Planned (batch)', planQty:p.qty||0, planMin:p.mins||0, synthetic:true, batchInfo:true, head:null, group:null });
+        return;
+      }
       const free = rows.filter(x => !x.head && !x.synthetic);
       let cand = free.filter(x => k3(x)===k3(p) && x.shift===(p.shift||'DAY'));
       if(!cand.length) cand = free.filter(x => k3(x)===k3(p));
@@ -4420,7 +4491,7 @@ function buildEffRows(from, to, line, plan){
         cand.forEach(x => { x.head = h; x.status = 'Planned'; });
         if(p.notes) h.notes = ['Plan: '+p.notes, h.notes].filter(Boolean).join(' · ');
       } else {
-        const code = p.line || planLineOf(p.product);
+        const code = p.line || planLineOf(p.product, p.stage);
         const sx = { date:p.date, shift:p.shift||'DAY', line:code, lineName:lname(code), stage:p.stage, product:p.product,
           runMin:0, rate:p.rate||planRateFor(p.product,p.stage), std:0, actual:0, downtime:0, eff:null, rejKg:0, rejNos:0,
           notes:['Planned — not produced', p.notes].filter(Boolean).join(' · '), status:'Planned', planQty:p.qty||0, planMin:p.mins||0, synthetic:true };
@@ -4447,7 +4518,7 @@ function effAgg(rows){
            downtime: rows.reduce((s,x)=>s+x.downtime,0), rejKg: rows.reduce((s,x)=>s+x.rejKg,0),
            eff: runStd>0 ? earned/runStd : null, n: rows.length,
            planQty: rows.reduce((s,x)=>s+(x.head===x?x.planQty:0),0), planActual: rows.reduce((s,x)=>s+(x.head===x?x.planActual:0),0),
-           planItems: rows.filter(x=>x.head===x).length, notProduced: rows.filter(x=>x.synthetic).length,
+           planItems: rows.filter(x=>x.head===x).length, notProduced: rows.filter(x=>x.synthetic && !x.batchInfo).length, batchItems: rows.filter(x=>x.batchInfo).length,
            unplanned: rows.filter(x=>x.status==='Un Planned').length,
            get planPct(){ return this.planQty>0 ? this.planActual/this.planQty : null; } };
 }
@@ -4537,7 +4608,7 @@ async function renderEffReport(){
   st.style.gridTemplateColumns = 'repeat(6,1fr)';
   st.innerHTML = card('Days with data', days, `${R.from} to ${R.to}`)
     + card('Line Efficiency', effTxt(a.eff), 'run-time weighted', effCol(a.eff))
-    + card('Plan vs Actual', R.planUsed ? effTxt(a.planPct) : '–', R.planUsed ? `${a.planItems} planned item(s) · ${a.notProduced} not produced · ${a.unplanned} un planned row(s)` : 'no plan linked', effCol(a.planPct))
+    + card('Plan vs Actual', R.planUsed ? effTxt(a.planPct) : '–', R.planUsed ? `${a.planItems} planned item(s) · ${a.notProduced} not produced · ${a.unplanned} un planned row(s)${a.batchItems?` · ${a.batchItems} batch item(s) for info`:''}` : 'no plan linked', effCol(a.planPct))
     + card('Run Time', (a.runMin/60).toFixed(1)+' hrs', `Downtime logged ${(a.downtime/60).toFixed(1)} hrs`)
     + card('Rows', a.n, 'line · product · stage · shift')
     + card('Rejects', a.rejKg.toFixed(1)+' kg', R.unmatched.length ? `${R.unmatched.length} entr${R.unmatched.length>1?'ies':'y'} not matched to a row` : 'from Quality Rejects sheet');
@@ -4548,14 +4619,14 @@ async function renderEffReport(){
   }
   const n0 = v => v ? Math.round(v).toLocaleString() : '–';
   const n1 = v => v ? (Math.round(v*10)/10).toLocaleString() : '–';
-  const stCol = s => s==='Planned' ? 'var(--teal)' : s==='Un Planned' ? '#b07800' : 'var(--text3)';
+  const stCol = s => s==='Planned' ? 'var(--teal)' : s==='Un Planned' ? '#b07800' : s==='Planned (batch)' ? '#2b6cb0' : 'var(--text3)';
   const inSt = 'width:100%;font-size:10.5px;padding:3px 5px;border:1px solid #e0c98a;border-radius:4px;background:#fffbea';
-  tb.innerHTML = R.rows.map((x,i) => `<tr${x.synthetic?' style="background:#fdf2f2"':''}>
+  tb.innerHTML = R.rows.map((x,i) => `<tr${x.batchInfo?' style="background:#eef5fc"':x.synthetic?' style="background:#fdf2f2"':''}>
     <td style="text-align:left;white-space:nowrap">${x.date}</td><td style="text-align:left">${x.shift}</td>
     <td style="text-align:left;font-weight:600;color:${stCol(x.status)}">${x.status||'–'}</td>
     <td style="text-align:left" class="tname" title="${escH(x.lineName)}">${escH(x.lineName)}</td><td style="text-align:left">${escH(x.stage||'')}</td>
     <td style="text-align:left" class="tname" title="${escH(x.product)}">${escH(x.product)}</td>
-    <td style="text-align:right">${x.head===x&&x.planMin?n0(x.planMin):'–'}</td><td style="text-align:right">${x.head===x&&x.planQty?n1(x.planQty):'–'}</td>
+    <td style="text-align:right">${(x.head===x||x.batchInfo)&&x.planMin?n0(x.planMin):'–'}</td><td style="text-align:right">${(x.head===x||x.batchInfo)&&x.planQty?n1(x.planQty)+(x.batchInfo?' batch':''):'–'}</td>
     <td style="text-align:right">${n0(x.runMin)}</td><td style="text-align:right">${n1(x.std)}</td>
     <td style="text-align:right">${n1(x.actual)}</td><td style="text-align:right;font-weight:700;color:${effCol(x.eff)}">${effTxt(x.eff)}</td>
     <td style="text-align:right;font-weight:700;color:${effCol(x.planPct)}">${effTxt(x.planPct)}</td>
@@ -4624,9 +4695,9 @@ async function buildEffWorkbook(){
     const rowNum = new Map(rows.map((x,i)=>[x, startRow+i]));
     rows.forEach((x,i)=>{
       const rn=startRow+i, row=ws.getRow(rn);
-      const isHead = x.head===x;
+      const isHead = x.head===x, showPlan = isHead || x.batchInfo;
       const vals=[dt(x.date), x.status||null, x.shift, x.lineName, x.stage||'', x.product,
-        isHead && x.planMin ? Math.round(x.planMin) : null, isHead && x.planQty ? r2(x.planQty) : null,
+        showPlan && x.planMin ? Math.round(x.planMin) : null, showPlan && x.planQty ? r2(x.planQty) : null,
         Math.round(x.runMin), x.rate?r2(x.rate):null, x.std?r2(x.std):null, x.actual, x.rejKg?r2(x.rejKg):null, x.wastage||null,
         x.downtime?Math.round(x.downtime):null, null, null, x.notes||'', x.remarks||null];
       vals.forEach((v,j)=>{ if(v!==null) row.getCell(j+1).value=v; });
@@ -4635,6 +4706,9 @@ async function buildEffWorkbook(){
         // Plan vs Actual = all actual rows matched to this plan item ÷ Planned Qty
         const refs = x.group.filter(m=>rowNum.has(m)).map(m=>'L'+rowNum.get(m)).join('+') || ('L'+rn);
         row.getCell(17).value={formula:`IF(H${rn}>0,(${refs})/H${rn},"")`, result: x.planPct==null?'':x.planPct};
+      } else if(x.batchInfo){
+        row.getCell(17).value='';
+        row.getCell(8).numFmt='0.## "batches"';
       } else if(x.status==='Planned'){
         row.getCell(17).value='(see plan row)'; // counted on the first row of this plan item
       } else {
@@ -4646,9 +4720,9 @@ async function buildEffWorkbook(){
       [16,17].forEach(c=>row.getCell(c).numFmt='0%');
       for(let c=1;c<=NC;c++){ const cell=row.getCell(c); cell.border=box; cell.font={size:9.5};
         cell.alignment={vertical:'top', wrapText: c===18||c===19||c===6||c===4};
-        const fromPlan = (c===2 && x.status) || ((c===7||c===8) && (x.status==='Planned'));
+        const fromPlan = (c===2 && x.status) || ((c===7||c===8) && (x.status==='Planned' || x.batchInfo));
         if(COLS[c-1].entry && !fromPlan) cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:ENTRY}}; }
-      if(x.synthetic) for(let c=1;c<=NC;c++) if(!COLS[c-1].entry) ws.getRow(rn).getCell(c).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFDECEC'}};
+      if(x.synthetic) for(let c=1;c<=NC;c++) if(!COLS[c-1].entry) ws.getRow(rn).getCell(c).fill={type:'pattern',pattern:'solid',fgColor:{argb: x.batchInfo?'FFEEF5FC':'FFFDECEC'}};
       if(x.status==='Planned' && !isHead) row.getCell(17).font={size:8,italic:true,color:{argb:'FF9CA3AF'}};
       row.getCell(16).font={size:9.5,bold:true};
       row.getCell(2).dataValidation={type:'list',allowBlank:true,formulae:['"Planned,Un Planned"']};
@@ -4658,14 +4732,15 @@ async function buildEffWorkbook(){
     const row=ws.getRow(rn);
     row.getCell(1).value='DAY TOTAL'; ws.mergeCells(rn,1,rn,6);
     const sum = c => ({formula:`SUM(${L(c)}${r1}:${L(c)}${r2_})`});
-    row.getCell(7).value=sum(7); row.getCell(8).value=sum(8);
+    row.getCell(7).value=sum(7);
+    row.getCell(8).value={formula:`SUMIFS(H${r1}:H${r2_},B${r1}:B${r2_},"Planned")`, result:r2(a.planQty)};
     row.getCell(9).value={...sum(9), result:Math.round(a.runMin)};
     row.getCell(11).value={...sum(11), result:r2(a.std)};
     row.getCell(12).value={...sum(12), result:a.actual};
     row.getCell(13).value={...sum(13), result:r2(a.rejKg)};
     row.getCell(15).value={...sum(15), result:Math.round(a.downtime)};
     row.getCell(16).value={formula:`IFERROR(SUMPRODUCT((K${r1}:K${r2_}>0)*I${r1}:I${r2_}*L${r1}:L${r2_}/(K${r1}:K${r2_}+(K${r1}:K${r2_}=0)))/SUMIFS(I${r1}:I${r2_},K${r1}:K${r2_},">0"),"")`, result: a.eff==null?'':a.eff};
-    row.getCell(17).value={formula:`IFERROR(SUMPRODUCT(H${r1}:H${r2_},Q${r1}:Q${r2_})/SUM(H${r1}:H${r2_}),"")`, result: a.planPct==null?'':a.planPct};
+    row.getCell(17).value={formula:`IFERROR(SUMPRODUCT(H${r1}:H${r2_},Q${r1}:Q${r2_})/SUMIFS(H${r1}:H${r2_},B${r1}:B${r2_},"Planned"),"")`, result: a.planPct==null?'':a.planPct};
     [9,15].forEach(c=>row.getCell(c).numFmt='#,##0'); [7,8].forEach(c=>row.getCell(c).numFmt='#,##0;-#,##0;;@'); [11,12,13].forEach(c=>row.getCell(c).numFmt='#,##0.0#'); [16,17].forEach(c=>row.getCell(c).numFmt='0%');
     for(let c=1;c<=NC;c++){ const cell=row.getCell(c); cell.font={bold:true,size:10}; cell.border=box; cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:GREY}}; }
   }
