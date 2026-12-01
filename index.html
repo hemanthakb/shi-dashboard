@@ -2386,7 +2386,7 @@ async function connectAll(){
   if(allocData && allocData.totalHours > 0) {
     parts.push(`✅ Labour: ${allocData.daysFound} day(s) · ${allocData.totalHours.toFixed(1)}h · LKR ${Math.round(allocData.totalCost).toLocaleString()}`);
   } else if(labRows.length > 0) {
-    parts.push(`⚠️ Labour: CSV connected (${labRows.length} rows) but no data for selected range`);
+    parts.push(`ℹ️ Labour: no ERP rows yet for this range (${labRows.length.toLocaleString()} rows in file)`); // neutral, not a fault — ERP is pasted when ready (Dec 2026)
   }
   if(engRows.length>0)parts.push(`✅ Maintenance: ${engData.length} entries`);
   if(elecDRows.length>0)parts.push(`✅ Electricity: ${elecDaily.length} daily records`);
@@ -2395,6 +2395,7 @@ async function connectAll(){
   if(prodRows.length>0)parts.push(`✅ Production DB: ${prodData.length} records (${from} to ${to})`);
   if(qualRows.length>0)parts.push(`✅ Quality Rejects: ${qualityRejData.length} entries`);
   if(batchCsvRows.length>0)parts.push(`✅ Batch Master: ${batchRows.length} rows`);
+  if(URLS.staffOT && staffOTRows.length>0)parts.push(`✅ Staff OT: ${filterByDate(staffOTRows,'date',from,to,'DM').length} dept-day rows`);
 
   if(parts.length>0){
     if(bar)bar.className='live-bar connected';
@@ -3409,12 +3410,9 @@ function renderAlerts(rows,c){
   const alerts=[];
   if(!allocData&&engData.length===0&&elecDaily.length===0)
     alerts.push({t:'blue',i:'ℹ️',title:'No live data connected yet',body:'Click 🔌 Connect All to load Labour Allocation, Maintenance and Electricity data for the selected date range.'});
-  if(allocData&&allocData.filesFound===0) {
-    alerts.push({t:'amber',i:'⚠️',
-      title:'No Labour Allocation data for selected dates',
-      body:'The Labour Allocation Master sheet does not have entries within this date range yet. Adjust the date range or ask the team to add data for these days.'
-    });
-  }
+  // (Dec 2026) No alert when the ERP Labour Allocation simply has no rows yet
+  // for the range — the team pastes it when ready; the live bar shows a
+  // neutral ℹ️ note instead.
   // Live allocation alerts (scoped to the selected Production Line, if any)
   const fltAlerts = getFilteredLabour();
   if(fltAlerts&&fltAlerts.filesFound>0&&fltAlerts.lineTotals) {
