@@ -106,7 +106,7 @@ select:focus,input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(26,9
 .abar.blue .atitle{color:var(--blue);}
 
 /* KPIs */
-.kgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:10px;margin-bottom:14px;}
+.kgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px;}
 .kpi{background:#fff;border:1px solid var(--border);border-radius:var(--r);padding:11px 13px;box-shadow:var(--shadow);border-top:3px solid;}
 .kpi.gold{border-top-color:var(--gold);}
 .kpi.blue{border-top-color:var(--blue);}
@@ -115,6 +115,7 @@ select:focus,input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(26,9
 .kpi.teal{border-top-color:var(--teal);}
 .kpi.purple{border-top-color:var(--purple);}
 .kpi.amber{border-top-color:var(--amber);}
+.kpi.slate{border-top-color:#5b6b8c;}
 .klbl{font-size:9px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.6px;margin-bottom:5px;}
 .kval{font-size:19px;font-weight:700;color:var(--text);letter-spacing:-.5px;line-height:1;}
 .ksub{font-size:10px;color:var(--text3);margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
@@ -199,7 +200,7 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
   .filters,.hdr-r,.setup-panel,.live-bar,.no-print{display:none!important;}
   .hdr{position:relative;border-bottom:2px solid #b8860b;}
   body{background:#fff;}
-  .kgrid{grid-template-columns:repeat(7,1fr);}
+  .kgrid{grid-template-columns:repeat(4,1fr);}
   .cgrid,.egrid{grid-template-columns:1fr 1fr;}
   .otgrid{grid-template-columns:repeat(3,1fr);}
   canvas{max-height:150px!important;}
@@ -909,6 +910,13 @@ const URLS = {
   // are listed here unlabelled; identifyAttendanceSheets() tells Daily Entry
   // (has an "Out next Day" column) from Historical Data (does not) by header,
   // so a future tab re-creation only needs the new links pasted in this list.
+  // Staff OT & Allowances (Dec 2026) — "Dashboard Feed" tab of the PRIVATE
+  // staff cost Google Sheet: one row per Date × Department with Normal OT,
+  // Double OT and Late Allowance cost already priced (basic salaries never
+  // leave that sheet). Columns: Date (yyyy-mm-dd), Department, Normal OT Hrs,
+  // Double OT Hrs, Late Allow Blocks, Normal OT Cost, Double OT Cost,
+  // Late Allow Cost, Total Cost. Blank = card shows "not connected".
+  staffOT:   'https://docs.google.com/spreadsheets/d/e/2PACX-1vSOp44yCSiAN21vUaqLuss2c3c7mBWnHZbM7pzrJIHdZ9D-rlc4iUQ6N4s3VARmiwm3VU7dZgaHUoWq/pub?gid=1043012988&single=true&output=csv',
   attendTabs: [
     'https://docs.google.com/spreadsheets/d/e/2PACX-1vRiegi1IvGMWJ3ITH773F89sg7fFRuccQ5FNtF4V1M9F7wSR0-H0NB-kUw9TkSkGYZ2duPhm8RmwxP_/pub?gid=1277227621&single=true&output=csv',
     'https://docs.google.com/spreadsheets/d/e/2PACX-1vRiegi1IvGMWJ3ITH773F89sg7fFRuccQ5FNtF4V1M9F7wSR0-H0NB-kUw9TkSkGYZ2duPhm8RmwxP_/pub?gid=1138232631&single=true&output=csv',
@@ -2159,6 +2167,7 @@ async function connectAll(){
   if(btn){btn.textContent='⏳ Loading…';btn.disabled=true;}
   console.log('connectAll starting for range:', from, 'to', to, 'requestId:', myRequestId);
 
+  const staffOTPromise = fetchCSV(URLS.staffOT); // runs in parallel with the batch below
   let [labRows,engRows,elecDRows,elecBRows,capRows,prodRows,srcRows,qualRows,batchCsvRows,attendDailyRows,attendHistRows]=await Promise.all([
     fetchCSV(URLS.labourCSV),
     fetchCSV(URLS.eng),
@@ -2173,6 +2182,7 @@ async function connectAll(){
     null,
   ]);
   attendHistRows = identifyAttendanceSheets._last.hist;
+  const staffOTRows = await staffOTPromise;
 
   // Ignore stale responses if a newer request has started
   if(myRequestId !== connectRequestId) {
@@ -2185,6 +2195,7 @@ async function connectAll(){
   // computing a different (previous-month) period needs the unfiltered source.
   rawLabRows = labRows; rawEngRows = engRows; rawElecDRows = elecDRows;
   rawAttendDaily = attendDailyRows; rawAttendHist = attendHistRows;
+  rawStaffOTRows = staffOTRows;
 
   // Parse labour allocation CSV, merging in attendance-verified OT/DOT
   // (Labor Attendance Tracker) for dates from OT_ATTENDANCE_CUTOVER onward.
@@ -2831,6 +2842,28 @@ function getPrevMonthRange(toStr){
 // is currently selected in the date filters. Respects the Production Line
 // filter the same way getFilteredEng()/getFilteredElec()/getFilteredLabour() do.
 let _prevPeriodCache = { key:'', data:null };
+
+// ── STAFF OT & ALLOWANCES (Dec 2026) ─────────────────────────────────────────
+// Staff (non-labour) OT/DOT priced on basic, plus the flat Late Allowance
+// (LKR 750 per complete 2.5 hrs after 8 hrs) — already costed in the private
+// staff cost sheet; this only sums its Date × Department feed for a range.
+// Kept OUT of Total Cost (All Streams) for now so earlier months stay
+// comparable — shown as its own KPI card. Not line-specific.
+let rawStaffOTRows = [];
+function computeStaffOT(from,to){
+  const out={normalOT:0,doubleOT:0,lateAllow:0,total:0,otHrs:0,dotHrs:0,blocks:0,byDept:{}};
+  if(!rawStaffOTRows.length) return out;
+  const n=v=>parseFloat(String(v==null?'':v).replace(/,/g,''))||0;
+  filterByDate(rawStaffOTRows,'date',from,to,'DM').forEach(r=>{
+    const dep=String(r['department']||'').trim()||'Unassigned';
+    const a=n(r['normal_ot_cost']), b=n(r['double_ot_cost']), c=n(r['late_allow_cost']);
+    out.normalOT+=a; out.doubleOT+=b; out.lateAllow+=c;
+    out.otHrs+=n(r['normal_ot_hrs']); out.dotHrs+=n(r['double_ot_hrs']); out.blocks+=n(r['late_allow_blocks']);
+    out.byDept[dep]=(out.byDept[dep]||0)+a+b+c;
+  });
+  out.total=out.normalOT+out.doubleOT+out.lateAllow;
+  return out;
+}
 function computePeriodCostsForKPIs(from,to){
   const lf = getLineFilter();
   const key = from+'|'+to+'|'+lf+'|'+rawLabRows.length+'|'+rawEngRows.length+'|'+rawElecDRows.length+'|'+elecBill.length+'|'+rawAttendDaily.length+'|'+rawAttendHist.length;
@@ -3336,11 +3369,21 @@ function renderKPIs(rows,c){
   const batchKg = batchQty ? batchQty.kg : 0;
   const grandKg = fgKg + batchKg;
 
+  const sot = computeStaffOT(kgFrom, kgTo);
+  const sotPrev = computeStaffOT(prevRange.from, prevRange.to);
+  const sotOn = !!URLS.staffOT && rawStaffOTRows.length>0;
+  const sotDeptHtml = Object.entries(sot.byDept).sort((a,b)=>b[1]-a[1])
+    .map(([d,v])=>infoLine(d, fmt(v))).join('');
+
   const kpis=[
     {c:'gold',l:'Total Cost (All Streams)',v:fmt(c.totalCost),curRaw:c.totalCost,prevRaw:cPrev.totalCost,s:c.totalCost>0?'Labour + Promo/Rework + Maintenance + Electricity':'Connect data sources',b:c.totalCost>0?fmtKg(c.totalPerKg)+' per kg':'–',bt:'neu'},
     {c:'blue',l:'Labour Cost',v:fmt(labourCostAll),curRaw:labourCostAll,prevRaw:cPrev.labourCostAll,s:flt&&flt.totalHours>0?`${flt.employees} employees · ${flt.totalHours.toFixed(1)} hrs`:'No labour data for this range',b:labourCostAll>0?`Production: ${fmt(c.labourCost)} · Promo/Rework: ${fmt(c.promoCost)}`:'–',bt:'neu'},
     {c:'red', l:'Maintenance Cost',v:fmt(c.maintCost),curRaw:c.maintCost,prevRaw:cPrev.maintCost,s:engData.length>0?`${engData.length} entries · ${Object.keys([...new Set(engData.map(r=>r['line_area']))]).length} areas`:'No data connected',b:engData.length>0?`Factory: ${fmt(c.maintFactory)} · Machinery: ${fmt(c.maintMachinery)}`:'–',bt:'neu'},
     {c:'amber',l:'Electricity Cost',v:fmt(c.elecCost),curRaw:c.elecCost,prevRaw:cPrev.elecCost,s:elecDaily.length>0?`${c.elecKwh.toFixed(0)} KWh consumed`:'No data connected',b:c.totalKg>0&&c.elecKwh>0?`${(c.elecKwh/c.totalKg).toFixed(3)} KWh/kg`:'–',bt:'neu'},
+    {c:'slate',l:'Staff OT & Allowances',v:sotOn?fmt(sot.total):'–',curRaw:sotOn?sot.total:undefined,prevRaw:sotPrev.total,
+      s:!URLS.staffOT?'Staff OT feed not connected yet':(sot.total>0?`${sot.otHrs.toFixed(1)} OT hrs · ${sot.dotHrs.toFixed(1)} DOT hrs · ${Math.round(sot.blocks)} allowance blocks`:'No staff OT for this range'),
+      b:sot.total>0?`OT: ${fmt(sot.normalOT)} · DOT: ${fmt(sot.doubleOT)} · Late Allow.: ${fmt(sot.lateAllow)}`:'All departments',bt:'neu',
+      extraHtml: sotDeptHtml + (sotOn?infoLine('Scope','All departments · not in Total Cost'):'')},
     {c:'teal',l:'Output Efficiency',v:eff+'%',s:`${Math.round(pa).toLocaleString()} of ${Math.round(pp).toLocaleString()} CS produced`,b:parseFloat(eff)<50?'Below 50%':parseFloat(eff)<75?'Mid':'Good',bt:parseFloat(eff)<50?'up':parseFloat(eff)<75?'warn':'dn'},
     {c:'green',l:'Total kg Produced (Mixing + FG)',v:grandKg>0?Math.round(grandKg).toLocaleString()+' kg':'–',s:'Batch/mixing stage + packing/finishing output combined',b:grandKg>0?`${rows.length} days${c.promoKg>0?` · Promo kg (excluded): ${Math.round(c.promoKg).toLocaleString()} kg`:''}`:'–',bt:'neu',extraHtml:grandKg>0?(
       infoLine('Batch Mixing Qty (Batch Production Master)', Math.round(batchKg).toLocaleString()+' kg') +
