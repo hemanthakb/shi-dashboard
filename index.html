@@ -4174,26 +4174,86 @@ let planPinRequired = false;
 const PLAN_AVAIL_MIN = OEE_SHIFT_MIN - OEE_BREAK_MIN; // 645 min per shift
 const escH = s => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
-// Planning-only items not in the Production DB SKU list (HOM list, 27 Nov 2026).
-// Batch stages (mixing / soap making / incense batches) — actuals live in the
-// Batch Production Master, so the efficiency report shows them for info only.
-// Finished-goods packs (Sathosa, Ultra Power Wash 40 ml) — add the same names to
-// the Production DB SKU list so supervisors can log them, then Plan vs Actual
-// matches automatically. If the Production DB later carries the same
-// product + stage, that entry is used and the one here is ignored.
+// Planning-only items (HOM list, 2 Dec 2026 — exact Production DB SKU names).
+// Batch stages (mixing / soap / incense WIP): actuals live in the Batch
+// Production Master, so the efficiency report lists them for info only.
+// "Finish goods" items are only added when the live Production DB SKU list
+// doesn't already carry that SKU — if it does, its real stages/line/rated
+// speed are used instead, so plan items match what supervisors log.
 const PLAN_EXTRA_ITEMS = [
-  ['LBML','Air Freshener','Batch'], ['LBML','Aqua Fresh','Batch'], ['BSL','Bar Soap','Batch'], ['BSL','Chaya','Batch'],
-  ['CPL','Clomax Bleaching Powder','Batch'], ['LBML','Clomax Bleaching Liquid','Batch'],
-  ['DPML','Araliya','Batch'], ['DPML','Floral','Batch'], ['DPML','Jasmin','Batch'], ['DPML','Lavender D/P','Batch'],
-  ['DPPL','Lavender 2 kg (Sathosa)','Finish goods'], ['DPPL','Floral 2 kg (Sathosa)','Finish goods'], ['DPPL','Lavender 1 kg (Sathosa)','Finish goods'],
-  ['DPPL','Araliya 1Kg (Sathosa)','Finish goods'], ['DPPL','Jasmine 1kg (Sathosa)','Finish goods'], ['DPPL','Floral 1 kg (Sathosa)','Finish goods'],
-  ['LBML','Dishwash Liquid','Batch'], ['LBML','Dishwash Liquid Refill','Batch'], ['ISL','Dharma','Batch'], ['ISL','Dishwash','Batch'],
-  ['LBML','Mellow Blue – 40 ml','Batch'], ['LBML','Mellow Green – 40 ml','Batch'], ['LBML','Mellow M/N – 40 ml','Batch'], ['LBML','Mellow Pink – 40 ml','Batch'],
-  ['LBML','Germol','Batch'], ['LBML','Handwash','Batch'], ['ISL','Mosguard','Batch'], ['BSL','Nature Papaya','Batch'], ['LBML','Pine Oil','Batch'],
-  ['BSL','Romo Hotel Soap','Batch'], ['CPL','Scouring Powder','Batch'], ['LBML','Ultra Power Blue','Batch'],
-  ['LLPL','Ultra Power Wash Rose – 40 ml','Finish goods'], ['LBML','Ultra Power Wash Rose – 40 ml','Batch'],
-  ['LLPL','Ultra Power Wash Lavender – 40 ml','Finish goods'], ['LBML','Ultra Power Wash Lavender – 40 ml','Batch'],
-  ['BSL','Tharu','Batch'], ['BSL','Tharu (Sathosa)','Finish goods'], ['BSL','Star Power (Sathosa)','Finish goods'],
+  ["LBML", "Air Freshener Rose", "Batch"],
+  ["LBML", "Air Freshener Strawberry", "Batch"],
+  ["LBML", "Air Freshener Cinnamon", "Batch"],
+  ["LBML", "Air Freshener Lavender", "Batch"],
+  ["LBML", "Aqua Fresh Glass Cleaner", "Batch"],
+  ["FSL", "Long Bar Soap Wip - Pink", "Batch"],
+  ["FSL", "Long Bar Soap Wip - Yellow", "Batch"],
+  ["FSL", "Chaya Beauty Soap Kohomba WIP", "Batch"],
+  ["FSL", "Chaya Beauty Soap Lavender WIP", "Batch"],
+  ["FSL", "Chaya Beauty Soap Rose WIP", "Batch"],
+  ["FSL", "Chaya Beauty Soap Sandalwood WIP", "Batch"],
+  ["CPL", "Bleaching Powder", "Batch"],
+  ["CPL", "Clomax Bleaching Powder 200g X 24 Rs.250", "Finish goods"],
+  ["LBML", "Clomax Lavender", "Batch"],
+  ["LBML", "Clomax Original", "Batch"],
+  ["DPML", "Detergent Powder Araliya & Melon", "Batch"],
+  ["DPML", "Detergent Powder Floral & Fruity", "Batch"],
+  ["DPML", "Detergent Powder Jasmine & lime", "Batch"],
+  ["DPML", "Detergent Powder Lavender & Peach", "Batch"],
+  ["DPPL", "D/Powder Lavender & Peach 2kg X12 Rs.575", "Finish goods"],
+  ["DPPL", "D/Powder Floral & Fruity 2kg X12 Rs.575", "Finish goods"],
+  ["DPPL", "D/Powder Lavender & Peach 1kgX 24 Rs.350", "Finish goods"],
+  ["DPPL", "D/Powder Araliya & Melon 1kg X 24 Rs.350", "Finish goods"],
+  ["DPPL", "D/Powder Jasmin & Lime 1kg X 24 Rs.350", "Finish goods"],
+  ["DPPL", "D/Powder Floral & Fruity 1kg X 24 Rs.350", "Finish goods"],
+  ["LBML", "D/W Liquid - Green", "Batch"],
+  ["LBML", "D/W Liquid-Yellow", "Batch"],
+  ["LBML", "D/W Liquid - Orange", "Batch"],
+  ["ISL", "Incense Stick WIP - Jasmine", "Batch"],
+  ["ISL", "Incense Stick WIP - Lavender", "Batch"],
+  ["ISL", "Incense Stick WIP - Pineapple", "Batch"],
+  ["ISL", "Incense Stick WIP - Rose", "Batch"],
+  ["ISL", "Incense Stick WIP - Sandal king", "Batch"],
+  ["ISL", "Incense Stick WIP - Strawberry", "Batch"],
+  ["LPSL", "F/Soft Mellow-Blue 40ml X 360 Rs.30", "Finish goods"],
+  ["LPSL", "F/Soft Mellow-Green 40ml X 360 Rs30", "Finish goods"],
+  ["LPSL", "F/Soft Mellow-MN Dream 40ml X 360 Rs.30", "Finish goods"],
+  ["LPSL", "F/Soft Mellow-Pink 40ml X 360 Rs.30", "Finish goods"],
+  ["LPSL", "F/Soft Mellow-S/Dream 40ml X360 Rs30", "Finish goods"],
+  ["LBML", "F/Soft Mellow-Blue", "Batch"],
+  ["LBML", "F/Soft Mellow-Pink", "Batch"],
+  ["LBML", "F/Soft Mellow-Green", "Batch"],
+  ["LBML", "F/Soft Mellow-MN Dream", "Batch"],
+  ["LBML", "F/Soft Mellow-S/Dream", "Batch"],
+  ["LBML", "Germol Rose Pink", "Batch"],
+  ["LBML", "Germol Lavender", "Batch"],
+  ["LBML", "Germol Yellow", "Batch"],
+  ["LBML", "Halo Hand Wash - Red", "Batch"],
+  ["LBML", "Halo Hand Wash - Green", "Batch"],
+  ["LBML", "Halo Hand Wash - Yellow", "Batch"],
+  ["ISL", "Incense Stick MG RTD base - Citronella", "Batch"],
+  ["ISL", "Incense Stick MG WIP - Citronella", "Batch"],
+  ["FSL", "Papaya Soap WIP", "Batch"],
+  ["LBML", "Pine Oil -White", "Batch"],
+  ["CPL", "Scouring Powder WIP", "Batch"],
+  ["LBML", "Star Power Wash Lavender", "Batch"],
+  ["LPSL", "Star Power Wash (Rose)-40ml X 360 Rs.30", "Finish goods"],
+  ["LBML", "Star Power Wash (Rose)", "Batch"],
+  ["LBML", "Star Power Wash Yellow", "Batch"],
+  ["LPSL", "Star Power Wash Yellow-40ml X 360 Rs.30", "Finish goods"],
+  ["LPSL", "Star Power Wash Lavender-40ml X 360 Rs30", "Finish goods"],
+  ["BSL", "Tharu Soap - Blue WIP", "Batch"],
+  ["BSL", "Tharu Soap - Green WIP", "Batch"],
+  ["BSL", "Tharu Soap - Yellow WIP", "Batch"],
+  ["BSL", "Tharu Soap Blue 3PCS*110g*24 Rs180 BOX", "Finish goods"],
+  ["BSL", "Tharu Soap Blue 5PCS*110g*12 Rs275 BOX", "Finish goods"],
+  ["BSL", "Tharu Soap Green 5PCS*110g*12 Rs275 BOX", "Finish goods"],
+  ["BSL", "Tharu Soap Green 3PCS*110g*24 Rs180 BOX", "Finish goods"],
+  ["BSL", "Tharu Soap Yellow 3PCS*110g*24 Rs180 BOX", "Finish goods"],
+  ["BSL", "Tharu Soap Yellow 5PCS*110g*12 Rs275 BOX", "Finish goods"],
+  ["FSL", "Star Power Soap - Yellow 100g*60 Rs.90", "Finish goods"],
+  ["FSL", "Star Power Soap - Blue 100g*60 Rs.90", "Finish goods"],
+  ["FSL", "Star Power Soap - Green 100g*60 Rs.90", "Finish goods"],
 ];
 const isBatchStage = st => effNorm(st)==='batch';
 // Catalogue for the plan dropdowns: product -> [{stage, line}] from the
@@ -4207,6 +4267,7 @@ function planCatalog(){
   const byNorm = {}; Object.keys(cat).forEach(p=>byNorm[effNorm(p)]=p);
   PLAN_EXTRA_ITEMS.forEach(([line,prod,stage])=>{
     const p = byNorm[effNorm(prod)] || prod;
+    if(!isBatchStage(stage) && cat[p] && cat[p].length) return; // SKU already in Production DB list — use its real stages
     const list = cat[p] || (cat[p]=[]); byNorm[effNorm(p)] = p;
     if(!list.some(s=>effNorm(s.stage)===effNorm(stage) && (s.line===line || !s.line))) list.push({stage, line});
   });
