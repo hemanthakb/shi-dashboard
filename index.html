@@ -107,6 +107,15 @@ select:focus,input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(26,9
 
 /* KPIs */
 .kgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px;}
+/* Main KPI panel (Dec 2026): row 1 = 5 cost cards, row 2 = 3 wider output cards.
+   30-column track so both rows divide evenly (5×6 and 3×10). */
+#kgrid{grid-template-columns:repeat(30,minmax(0,1fr));}
+#kgrid>.kpi{grid-column:span 6;}
+#kgrid>.kpi.wide{grid-column:span 10;}
+.kdept{font-size:10px;color:var(--text3);margin-top:6px;padding-top:6px;border-top:1px dashed var(--border);display:flex;flex-wrap:wrap;gap:4px;align-items:center;}
+.kdept .chip{display:inline-flex;gap:3px;align-items:center;background:var(--surface2);border:1px solid var(--border);border-radius:20px;padding:1px 6px;white-space:nowrap;font-size:9.5px;}
+.kdept .chip b{color:var(--text2);}
+.kdept .scope{width:100%;font-size:9px;font-style:italic;}
 .kpi{background:#fff;border:1px solid var(--border);border-radius:var(--r);padding:11px 13px;box-shadow:var(--shadow);border-top:3px solid;}
 .kpi.gold{border-top-color:var(--gold);}
 .kpi.blue{border-top-color:var(--blue);}
@@ -219,6 +228,8 @@ tfoot tr td{background:var(--surface2);font-weight:700;border-top:2px solid var(
 @media(max-width:768px){
   .cgrid,.egrid,.otgrid{grid-template-columns:1fr;}
   .kgrid{grid-template-columns:repeat(2,1fr);}
+  #kgrid{grid-template-columns:repeat(2,minmax(0,1fr));}
+  #kgrid>.kpi,#kgrid>.kpi.wide{grid-column:auto;}
   .main{padding:10px 12px;}
   .hdr{padding:0 14px;}
   .filters{padding:8px 12px;}
@@ -3355,7 +3366,9 @@ function renderKPIs(rows,c){
   // Last-month reference (full prior calendar month vs the current "Date To")
   const prevRange = getPrevMonthRange(($('f-to')||{}).value);
   const cPrev = computePeriodCostsForKPIs(prevRange.from, prevRange.to);
-  const momLbl = `Last month (${prevRange.from} to ${prevRange.to})`;
+  // Short label so it fits on one line in the 5-across KPI row (prev range is
+  // always a full calendar month).
+  const momLbl = (()=>{ const d=new Date(prevRange.from+'T00:00:00'); return isNaN(d) ? 'Last month' : `Last month (${d.toLocaleDateString('en-GB',{month:'short',year:'numeric'})})`; })();
 
   // Total kg Produced = batch/mixing-stage throughput + FG output — both
   // count because labour was applied at each stage (per HOM, Aug 2026).
@@ -3373,20 +3386,23 @@ function renderKPIs(rows,c){
   const sot = computeStaffOT(kgFrom, kgTo);
   const sotPrev = computeStaffOT(prevRange.from, prevRange.to);
   const sotOn = !!URLS.staffOT && rawStaffOTRows.length>0;
-  const sotDeptHtml = Object.entries(sot.byDept).sort((a,b)=>b[1]-a[1])
-    .map(([d,v])=>infoLine(d, fmt(v))).join('');
+  // Department split as one row of compact chips (keeps this card the same
+  // height as the other cost cards in row 1).
+  const sotDeptChips = Object.entries(sot.byDept).sort((a,b)=>b[1]-a[1])
+    .map(([d,v])=>`<span class="chip">${escH(d)} <b>${fmt(v).replace('LKR ','')}</b></span>`).join('');
+  const sotDeptHtml = sotDeptChips ? `<div class="kdept">${sotDeptChips}</div>` : '';
 
   const kpis=[
     {c:'gold',l:'Total Cost (All Streams)',v:fmt(c.totalCost),curRaw:c.totalCost,prevRaw:cPrev.totalCost,s:c.totalCost>0?'Labour + Promo/Rework + Maintenance + Electricity':'Connect data sources',b:c.totalCost>0?fmtKg(c.totalPerKg)+' per kg':'–',bt:'neu'},
     {c:'blue',l:'Labour Cost',v:fmt(labourCostAll),curRaw:labourCostAll,prevRaw:cPrev.labourCostAll,s:flt&&flt.totalHours>0?`${flt.employees} employees · ${flt.totalHours.toFixed(1)} hrs`:'No labour data for this range',b:labourCostAll>0?`Production: ${fmt(c.labourCost)} · Promo/Rework: ${fmt(c.promoCost)}`:'–',bt:'neu'},
     {c:'red', l:'Maintenance Cost',v:fmt(c.maintCost),curRaw:c.maintCost,prevRaw:cPrev.maintCost,s:engData.length>0?`${engData.length} entries · ${Object.keys([...new Set(engData.map(r=>r['line_area']))]).length} areas`:'No data connected',b:engData.length>0?`Factory: ${fmt(c.maintFactory)} · Machinery: ${fmt(c.maintMachinery)}`:'–',bt:'neu'},
     {c:'amber',l:'Electricity Cost',v:fmt(c.elecCost),curRaw:c.elecCost,prevRaw:cPrev.elecCost,s:elecDaily.length>0?`${c.elecKwh.toFixed(0)} KWh consumed`:'No data connected',b:c.totalKg>0&&c.elecKwh>0?`${(c.elecKwh/c.totalKg).toFixed(3)} KWh/kg`:'–',bt:'neu'},
-    {c:'slate',l:'Staff OT & Allowances',v:sotOn?fmt(sot.total):'–',curRaw:sotOn?sot.total:undefined,prevRaw:sotPrev.total,
-      s:!URLS.staffOT?'Staff OT feed not connected yet':(sot.total>0?`${sot.otHrs.toFixed(1)} OT hrs · ${sot.dotHrs.toFixed(1)} DOT hrs · ${Math.round(sot.blocks)} allowance blocks`:'No staff OT for this range'),
-      b:sot.total>0?`OT: ${fmt(sot.normalOT)} · DOT: ${fmt(sot.doubleOT)} · Late Allow.: ${fmt(sot.lateAllow)}`:'All departments',bt:'neu',
-      extraHtml: sotDeptHtml + (sotOn?infoLine('Scope','All departments · not in Total Cost'):'')},
-    {c:'teal',l:'Output Efficiency',v:eff+'%',s:`${Math.round(pa).toLocaleString()} of ${Math.round(pp).toLocaleString()} CS produced`,b:parseFloat(eff)<50?'Below 50%':parseFloat(eff)<75?'Mid':'Good',bt:parseFloat(eff)<50?'up':parseFloat(eff)<75?'warn':'dn'},
-    {c:'green',l:'Total kg Produced (Mixing + FG)',v:grandKg>0?Math.round(grandKg).toLocaleString()+' kg':'–',s:'Batch/mixing stage + packing/finishing output combined',b:grandKg>0?`${rows.length} days${c.promoKg>0?` · Promo kg (excluded): ${Math.round(c.promoKg).toLocaleString()} kg`:''}`:'–',bt:'neu',extraHtml:grandKg>0?(
+    {c:'slate',l:'Staff OT & Allowances <span style="font-weight:600;text-transform:none;letter-spacing:0;color:var(--text3);opacity:.8">· all depts, not in Total</span>',v:sotOn?fmt(sot.total):'–',curRaw:sotOn?sot.total:undefined,prevRaw:sotPrev.total,
+      s:!URLS.staffOT?'Staff OT feed not connected yet':(sot.total>0?`${sot.otHrs.toFixed(1)} OT · ${sot.dotHrs.toFixed(1)} DOT hrs · ${Math.round(sot.blocks)} allow. blocks`:'No staff OT for this range'),
+      b:sot.total>0?`OT ${fmt(sot.normalOT).replace('LKR ','')} · DOT ${fmt(sot.doubleOT).replace('LKR ','')} · Late ${fmt(sot.lateAllow).replace('LKR ','')}`:'All departments',bt:'neu',
+      extraHtml: sotDeptHtml},
+    {c:'teal wide',l:'Output Efficiency',v:eff+'%',s:`${Math.round(pa).toLocaleString()} of ${Math.round(pp).toLocaleString()} CS produced`,b:parseFloat(eff)<50?'Below 50%':parseFloat(eff)<75?'Mid':'Good',bt:parseFloat(eff)<50?'up':parseFloat(eff)<75?'warn':'dn'},
+    {c:'green wide',l:'Total kg Produced (Mixing + FG)',v:grandKg>0?Math.round(grandKg).toLocaleString()+' kg':'–',s:'Batch/mixing stage + packing/finishing output combined',b:grandKg>0?`${rows.length} days${c.promoKg>0?` · Promo kg (excluded): ${Math.round(c.promoKg).toLocaleString()} kg`:''}`:'–',bt:'neu',extraHtml:grandKg>0?(
       infoLine('Batch Mixing Qty (Batch Production Master)', Math.round(batchKg).toLocaleString()+' kg') +
       infoLine('FG Output Qty (Packing/Finishing lines)', Math.round(fgKg).toLocaleString()+' kg')
     ):''},
@@ -3401,7 +3417,7 @@ function renderKPIs(rows,c){
   // data already loaded). Highest-OEE tier shown as the primary value; the
   // other tiers shown as a blue small-text breakdown, matching the pattern
   // used for Labour Cost's Production/Promo split above.
-  const oeeCardHtml = `<div class="kpi purple" id="kpi-oee"><div class="klbl">OEE — Overall Equipment Effectiveness</div><div class="kval">–</div><div class="ksub"><span class="oee-kpi-sub">Connect Production DB + Quality Rejects data</span>&nbsp;<span class="badge neu oee-kpi-badge">–</span></div></div>`;
+  const oeeCardHtml = `<div class="kpi purple wide" id="kpi-oee"><div class="klbl">OEE — Overall Equipment Effectiveness</div><div class="kval">–</div><div class="ksub"><span class="oee-kpi-sub">Connect Production DB + Quality Rejects data</span>&nbsp;<span class="badge neu oee-kpi-badge">–</span></div></div>`;
   $('kgrid').innerHTML=kpiHtml+oeeCardHtml;
 }
 
